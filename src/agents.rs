@@ -99,7 +99,7 @@ pub fn ps_quote(s: &str) -> String {
 }
 
 /// Rebuild PATH in the new terminal. It inherits MiniAgent's, which is stale after an install.
-pub const PATH_FIX: &str = r#"$env:Path = (@([Environment]::GetEnvironmentVariable('Path','Machine'), [Environment]::GetEnvironmentVariable('Path','User'), $env:Path, \"$env:APPDATA\npm\", \"$env:USERPROFILE\.local\bin\") -join ';')"#;
+pub const PATH_FIX: &str = r#"$env:Path = (@([Environment]::GetEnvironmentVariable('Path','Machine'), [Environment]::GetEnvironmentVariable('Path','User'), $env:Path, "$env:APPDATA\npm", "$env:USERPROFILE\.local\bin") -join ';')"#;
 
 /// The PowerShell script that runs an agent.
 pub fn script(env: &[(String, String)], cmd: &str, args: &[String]) -> String {

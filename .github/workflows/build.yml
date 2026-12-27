@@ -72,7 +72,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $exe = "$env:LOCALAPPDATA\Programs\MiniAgent\MiniAgent.exe"
           foreach ($pass in 1, 2) {
-            Start-Process .\MiniAgent-Setup.exe -ArgumentList '/S' -Wait
+            $setup = Start-Process .\MiniAgent-Setup.exe -ArgumentList '/S' -PassThru
+            if (-not $setup.WaitForExit(120000)) { throw "pass $pass installer hung" }
             Start-Sleep 10
             if (-not (Test-Path $exe)) { throw "pass $pass did not install" }
             if (-not (Get-Process MiniAgent -ErrorAction SilentlyContinue)) { throw "pass $pass did not relaunch" }

@@ -1,0 +1,37 @@
+# MiniAgent
+
+![Mini](assets/secured.png)
+
+Omarchy-style coding agent hub for Windows, run from the tray.
+
+## Install
+Get `MiniAgent-Setup.exe` from [Releases](../../releases). It is unsigned, so SmartScreen will ask.
+
+Needs Windows 10 or 11. Windows Terminal recommended. Node.js is installed for you on the first agent install.
+
+## Features
+| Omarchy | MiniAgent |
+|---|---|
+| Agent install and launch | 23 agents; 17 one-click via npm, the rest open their installer page |
+| Default agent | Agents tab |
+| Agents panel and limits | Claude and Codex 5-hour and weekly limits, Claude 7-day tokens, 95% warning |
+| Several subscriptions | Claude, Codex and Grok accounts |
+| Local models | Ollama, LM Studio or another machine; runs Claude Code, Codex, OpenCode, Qwen or Copilot on them |
+| Shared instructions and skills | `%USERPROFILE%\.agents\AGENTS.md`, copied to each agent |
+| Crash diagnosis | Watches the Application log, hands the crash to your agent |
+| Quake console | Windows Terminal drop-down |
+| Theme | Mini Vinyl Windows Terminal profile |
+| Make theme / app / game | Buttons on Home |
+
+Not ported yet: voice (Omavoice), agent control of the desktop, theme preview studio, limits for other providers.
+
+## Hotkeys
+- `Win+Ctrl+Shift+A` launch default agent
+- `Win+Ctrl+X` open MiniAgent
+- ``Win+Ctrl+` `` agent console
+
+## Safety
+Unlike Omarchy, agents **ask before acting** by default. Turn on *Unattended mode* in Settings to change that.
+
+## Build
+`cargo test`, then `cargo build --release --target x86_64-pc-windows-gnu`.

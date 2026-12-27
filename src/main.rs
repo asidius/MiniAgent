@@ -1,0 +1,420 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+mod agents;
+mod config;
+mod crash;
+mod local;
+mod sys;
+mod usage;
+
+use config::{Account, Config};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use std::{cell::RefCell, rc::Rc, sync::mpsc, time::Duration};
+
+slint::include_modules!();
+
+const MOOD_OK: i32 = 0;
+const MOOD_WORRIED: i32 = 1;
+const MOOD_SAD: i32 = 2;
+const MOOD_MAGIC: i32 = 3;
+
+/// Results from the background thread.
+enum Done {
+    Meters(Vec<usage::Meter>),
+    Models(Vec<local::Model>),
+    Crash(crash::Crash),
+    Event(sys::Event),
+}
+
+#[derive(Default)]
+struct State {
+    cfg: Config,
+    models: Vec<local::Model>,
+    crash: Option<crash::Crash>,
+    warned: std::collections::HashSet<String>,
+}
+
+fn list<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(v))
+}
+
+fn say(ui: &Main, mood: i32, text: impl Into<SharedString>) {
+    ui.set_mood(mood);
+    ui.set_speech(text.into());
+}
+
+fn redraw(ui: &Main, s: &State) {
+    let mut rows: Vec<AgentRow> = agents::AGENTS.iter().map(|a| AgentRow {
+        id: a.id.into(),
+        name: a.name.into(),
+        installed: agents::installed(a.cmd),
+        is_default: s.cfg.default_agent == a.id,
+        can_install: !a.npm.is_empty(),
+    }).collect();
+    rows.sort_by_key(|r| (!r.is_default, !r.installed));
+    ui.set_agents(list(rows));
+    let d = &s.cfg.default_agent;
+    let name = match d.split_once('|') {
+        Some((_, rest)) => format!("local {}", rest.rsplit('|').next().unwrap_or("")),
+        None => agents::find(d).map(|a| a.name.to_string()).unwrap_or_else(|| "none".into()),
+    };
+    ui.set_default_name(name.into());
+    let accounts = s.cfg.all_accounts().into_iter()
+        .chain(std::iter::once(("grok".to_string(), "Main".to_string(), Default::default())))
+        .map(|(agent, label, _)| {
+            let name = if label == "Main" { String::new() } else { label.clone() };
+            AccountRow {
+                active: s.cfg.active.get(&agent).cloned().unwrap_or_default() == name,
+                label: format!("{agent}  {label}").into(),
+                agent: agent.into(),
+                name: name.into(),
+            }
+        }).collect();
+    ui.set_accounts(list(accounts));
+}
+
+/// Start an agent in a terminal, installing it first if needed.
+fn run(s: &State, id: &str, prompt: &str, model: Option<&local::Model>, console: bool) -> Result<String, String> {
+    let a = agents::find(id).ok_or("Pick a default agent first, on the Agents tab.")?;
+    let mut env = s.cfg.env_for(id);
+    let mut args: Vec<String> = Vec::new();
+    if s.cfg.unattended {
+        args.extend(a.auto.iter().map(|f| f.to_string()));
+    }
+    if let Some(m) = model {
+        let (e, extra) = local::link(id, m).ok_or_else(|| format!("{} can't use this server.", a.name))?;
+        env.extend(e);
+        args.extend(extra);
+    }
+    if !prompt.trim().is_empty() {
+        args.extend(agents::prompt_args(id, prompt.trim()));
+    }
+    let mut script = String::new();
+    if !agents::installed(a.cmd) {
+        if a.npm.is_empty() {
+            sys::open(a.url);
+            return Ok(format!("{} has its own installer. Opened its page.", a.name));
+        }
+        script = install_script(a);
+    }
+    script += &agents::script(&env, a.cmd, &args);
+    let extra: Vec<_> = s.cfg.all_accounts().into_iter().filter(|a| a.1 != "Main").map(|a| a.2).collect();
+    let _ = config::sync(&config::home(), &extra);
+    sys::terminal(&script, &s.cfg.work_dir(), console)?;
+    Ok(format!("{} is up!", a.name))
+}
+
+fn install_script(a: &agents::Agent) -> String {
+    format!(
+        "if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {{ winget install -e --id OpenJS.NodeJS.LTS\n$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User') }}\nnpm install -g {}\n",
+        agents::ps_quote(a.npm)
+    )
+}
+
+/// The default agent, which may be a local model saved as "agent|url|model".
+fn run_default(s: &State, prompt: &str, console: bool) -> Result<String, String> {
+    let mut p = s.cfg.default_agent.splitn(3, '|');
+    let id = p.next().unwrap_or_default();
+    let model = match (p.next(), p.next()) {
+        (Some(url), Some(name)) => {
+            let server = if url.ends_with(":11434") && url.contains("127.0.0.1") { "ollama" } else if url.ends_with(":1234") && url.contains("127.0.0.1") { "lmstudio" } else { "custom" };
+            Some(local::Model { server, url: url.into(), name: name.into() })
+        }
+        _ => None,
+    };
+    run(s, id, prompt, model.as_ref(), console)
+}
+
+fn report(ui: &Main, r: Result<String, String>) {
+    match r {
+        Ok(t) => say(ui, MOOD_OK, t),
+        Err(t) => {
+            say(ui, MOOD_SAD, t);
+            ui.set_tab(1);
+        }
+    }
+}
+
+fn show(ui: &Main) {
+    let _ = ui.show();
+    ui.window().set_minimized(false);
+}
+
+fn main() {
+    if !sys::first_instance() {
+        return;
+    }
+    let ui = Main::new().expect("window");
+    let state = Rc::new(RefCell::new(State { cfg: Config::load(), ..Default::default() }));
+    sys::terminal_profile();
+    {
+        let s = state.borrow();
+        ui.set_unattended(s.cfg.unattended);
+        ui.set_crash_watch(s.cfg.crash_watch);
+        ui.set_autostart(sys::autostart());
+        ui.set_work_dir(s.cfg.work_dir.clone().into());
+        ui.set_custom_url(s.cfg.custom_url.clone().into());
+        ui.set_linkable(list(local::LINKABLE.iter().map(|&s| s.into()).collect()));
+        redraw(&ui, &s);
+    }
+
+    let (tx, rx) = mpsc::channel::<Done>();
+    let (ask_tx, ask_rx) = mpsc::channel::<(Vec<(String, String, std::path::PathBuf)>, String)>();
+    // Disk and network work, off the UI thread. Crashes are checked between requests.
+    let worker_tx = tx.clone();
+    std::thread::spawn(move || {
+        let mut last = crash::latest().map(|c| c.record).unwrap_or(0);
+        let mut req = None;
+        let mut idle = 0;
+        loop {
+            match ask_rx.recv_timeout(Duration::from_secs(20)) {
+                Ok(r) => {
+                    let _ = worker_tx.send(Done::Models(local::scan(&r.1)));
+                    let _ = worker_tx.send(Done::Meters(usage::collect(&r.0)));
+                    req = Some(r);
+                    idle = 0;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    idle += 1;
+                    // Usage refreshes every 15 minutes.
+                    if idle >= 45 {
+                        idle = 0;
+                        if let Some(r) = &req {
+                            let _ = worker_tx.send(Done::Meters(usage::collect(&r.0)));
+                        }
+                    }
+                    if let Some(c) = crash::latest().filter(|c| c.record > last) {
+                        last = c.record;
+                        let _ = worker_tx.send(Done::Crash(c));
+                    }
+                }
+            }
+        }
+    });
+    let refresh = {
+        let state = state.clone();
+        move || {
+            let s = state.borrow();
+            let _ = ask_tx.send((s.cfg.all_accounts(), s.cfg.custom_url.clone()));
+        }
+    };
+    refresh();
+    let events_tx = tx.clone();
+    sys::events(move |e| {
+        let _ = events_tx.send(Done::Event(e));
+    });
+
+    let weak = ui.as_weak();
+    macro_rules! on {
+        ($cb:ident, |$ui:ident, $s:ident $(, $a:ident)*| $body:block) => {{
+            let (weak, state) = (weak.clone(), state.clone());
+            ui.$cb(move |$($a),*| {
+                let Some($ui) = weak.upgrade() else { return };
+                #[allow(unused_mut)]
+                let mut $s = state.borrow_mut();
+                $body
+            });
+        }};
+    }
+
+    on!(on_launch, |ui, s, id| {
+        let r = if id.is_empty() { run_default(&s, "", false) } else { run(&s, &id, "", None, false) };
+        report(&ui, r);
+    });
+    on!(on_console, |ui, s| { report(&ui, run_default(&s, "", true)); });
+    on!(on_ask, |ui, s, p| {
+        report(&ui, run_default(&s, &p, false));
+        ui.set_prompt("".into());
+    });
+    on!(on_make, |ui, s, kind| {
+        let p = match kind.as_str() {
+            "theme" => "Ask me for a mood, then make a Windows theme (.theme file, wallpaper, accent and Windows Terminal scheme). Show it before applying.",
+            "app" => "Ask me what small Windows app I want, then build it in a new folder here.",
+            _ => "Ask me what game I want, then make it as a single offline HTML page in a new folder here.",
+        };
+        report(&ui, run_default(&s, p, false));
+    });
+    on!(on_set_default, |ui, s, id| {
+        s.cfg.default_agent = id.into();
+        s.cfg.save();
+        redraw(&ui, &s);
+        say(&ui, MOOD_MAGIC, "New default set!");
+    });
+    on!(on_install, |ui, s, id| {
+        let Some(a) = agents::find(&id) else { return };
+        if a.npm.is_empty() {
+            sys::open(a.url);
+        } else {
+            report(&ui, sys::terminal(&install_script(a), &s.cfg.work_dir(), false).map(|_| format!("Installing {}...", a.name)));
+            ui.set_mood(MOOD_MAGIC);
+        }
+    });
+    on!(on_run_local, |ui, s, i| {
+        let id = local::LINKABLE[ui.get_model_agent() as usize % local::LINKABLE.len()];
+        if let Some(m) = s.models.get(i as usize) {
+            report(&ui, run(&s, id, "", Some(m), false));
+        }
+    });
+    on!(on_use_local, |ui, s, i| {
+        let id = local::LINKABLE[ui.get_model_agent() as usize % local::LINKABLE.len()];
+        let Some(d) = s.models.get(i as usize).filter(|m| local::link(id, m).is_some()).map(|m| format!("{id}|{}|{}", m.url, m.name)) else {
+            return say(&ui, MOOD_SAD, "That agent can't use this server.");
+        };
+        s.cfg.default_agent = d;
+        s.cfg.save();
+        redraw(&ui, &s);
+        say(&ui, MOOD_MAGIC, "Local model is the default.");
+    });
+    on!(on_pull, |ui, s, name| {
+        let name = name.trim();
+        if !name.is_empty() {
+            let script = format!("ollama pull {}", agents::ps_quote(name));
+            report(&ui, sys::terminal(&script, &s.cfg.work_dir(), false).map(|_| "Downloading. Press Scan when done.".into()));
+        }
+    });
+    on!(on_add_account, |ui, s, agent, name| {
+        let name = config::clean_name(&name);
+        if name.is_empty() || name.eq_ignore_ascii_case("main") || s.cfg.accounts.iter().any(|a| a.agent == agent.as_str() && a.name.eq_ignore_ascii_case(&name)) {
+            return say(&ui, MOOD_SAD, "Give the account a new name first.");
+        }
+        let Some(d) = s.cfg.account_dir(&agent, &name) else { return };
+        let _ = std::fs::create_dir_all(d);
+        s.cfg.accounts.push(Account { agent: agent.to_string(), name: name.clone() });
+        s.cfg.active.insert(agent.to_string(), name);
+        s.cfg.save();
+        redraw(&ui, &s);
+        report(&ui, run(&s, &agent, "", None, false).map(|_| "Sign in to the new account in that window.".into()));
+    });
+    on!(on_use_account, |ui, s, agent, name| {
+        s.cfg.active.insert(agent.into(), name.into());
+        s.cfg.save();
+        redraw(&ui, &s);
+    });
+    on!(on_remove_account, |ui, s, agent, name| {
+        // The folder stays on disk so a sign-in is never lost by a slip.
+        s.cfg.accounts.retain(|a| !(a.agent == agent.as_str() && a.name == name.as_str()));
+        if s.cfg.active.get(agent.as_str()).is_some_and(|a| a == name.as_str()) {
+            s.cfg.active.remove(agent.as_str());
+        }
+        s.cfg.save();
+        redraw(&ui, &s);
+    });
+    on!(on_settings_changed, |ui, s| {
+        s.cfg.unattended = ui.get_unattended();
+        s.cfg.crash_watch = ui.get_crash_watch();
+        s.cfg.work_dir = ui.get_work_dir().into();
+        s.cfg.custom_url = ui.get_custom_url().into();
+        if ui.get_autostart() != sys::autostart() {
+            sys::set_autostart(ui.get_autostart());
+        }
+        s.cfg.save();
+    });
+    on!(on_edit_instructions, |ui, s| {
+        let _ = &s;
+        let _ = config::sync(&config::home(), &[]);
+        let p = config::instructions(&config::home());
+        report(&ui, sys::terminal(&format!("notepad {}; exit", agents::ps_quote(&p.to_string_lossy())), &config::home(), false).map(|_| "Save, then press Sync.".into()));
+    });
+    on!(on_sync, |ui, s| {
+        let extra: Vec<_> = s.cfg.all_accounts().into_iter().filter(|a| a.1 != "Main").map(|a| a.2).collect();
+        match config::sync(&config::home(), &extra) {
+            Ok(n) => say(&ui, MOOD_OK, format!("Synced. {n} file(s) updated.")),
+            Err(e) => say(&ui, MOOD_SAD, format!("Sync failed: {e}")),
+        }
+    });
+    on!(on_get, |ui, s, what| {
+        let winget = |id: &str, source: &str| sys::terminal(&format!("winget install -e --id {id}{source}"), &s.cfg.work_dir(), false).map(|_| "Installing...".to_string());
+        match what.as_str() {
+            "ollama" => report(&ui, winget("Ollama.Ollama", "")),
+            "lmstudio" => report(&ui, winget("ElementLabs.LMStudio", "")),
+            "claude-app" => report(&ui, winget("Anthropic.Claude", "")),
+            "chatgpt-app" => report(&ui, winget("9NT1R1C2HH7J", " --source msstore")),
+            _ => sys::open("https://github.com/asidius/MiniAgent/releases"),
+        }
+    });
+    on!(on_diagnose, |ui, s| {
+        if let Some(c) = &s.crash {
+            report(&ui, run_default(&s, &crash::prompt(c), false));
+            ui.set_has_crash(false);
+        }
+    });
+    on!(on_mute, |ui, s| {
+        if let Some(c) = s.crash.take() {
+            s.cfg.muted.push(c.app);
+            s.cfg.save();
+        }
+        ui.set_has_crash(false);
+        say(&ui, MOOD_OK, "Muted.");
+    });
+    {
+        let refresh = refresh.clone();
+        ui.on_refresh(refresh);
+    }
+    ui.on_rescan(refresh.clone());
+
+    // Deliver background results on the UI thread.
+    let timer = slint::Timer::default();
+    {
+        let (weak, state) = (weak.clone(), state.clone());
+        timer.start(slint::TimerMode::Repeated, Duration::from_millis(200), move || {
+            let Some(ui) = weak.upgrade() else { return };
+            while let Ok(done) = rx.try_recv() {
+                match done {
+                    Done::Meters(m) => {
+                        let mut s = state.borrow_mut();
+                        for x in &m {
+                            // Warn once each time a limit passes 95%.
+                            if x.used >= 0.95 && s.warned.insert(x.title.clone()) {
+                                sys::notify("Limit nearly used", &format!("{}: {}", x.title, x.detail));
+                                say(&ui, MOOD_WORRIED, "A limit is nearly used up.");
+                            } else if x.used < 0.95 {
+                                s.warned.remove(&x.title);
+                            }
+                        }
+                        ui.set_meters(list(m.into_iter().map(|m| MeterRow { title: m.title.into(), detail: m.detail.into(), used: m.used }).collect()));
+                        redraw(&ui, &s);
+                    }
+                    Done::Models(m) => {
+                        ui.set_models(list(m.iter().map(|m| ModelRow { name: m.name.clone().into(), server: m.server.into() }).collect()));
+                        state.borrow_mut().models = m;
+                    }
+                    Done::Crash(c) => {
+                        let mut s = state.borrow_mut();
+                        if s.cfg.crash_watch && !s.cfg.muted.contains(&c.app) {
+                            sys::notify("Process crashed", &format!("{} crashed. Click to diagnose.", c.app));
+                            say(&ui, MOOD_WORRIED, format!("{} crashed!", c.app));
+                            ui.set_has_crash(true);
+                            s.crash = Some(c);
+                        }
+                    }
+                    Done::Event(sys::Event::Show) => {
+                        show(&ui);
+                        redraw(&ui, &state.borrow());
+                    }
+                    Done::Event(sys::Event::Balloon) => {
+                        ui.set_tab(0);
+                        show(&ui);
+                    }
+                    Done::Event(sys::Event::Launch) => report(&ui, run_default(&state.borrow(), "", false)),
+                    Done::Event(sys::Event::Console) => report(&ui, run_default(&state.borrow(), "", true)),
+                    Done::Event(sys::Event::Refresh) => refresh(),
+                    Done::Event(sys::Event::Quit) => {
+                        let _ = slint::quit_event_loop();
+                    }
+                }
+            }
+        });
+    }
+
+    // Closing hides to the tray on Windows.
+    ui.window().on_close_requested(|| {
+        if !cfg!(windows) {
+            let _ = slint::quit_event_loop();
+        }
+        slint::CloseRequestResponse::HideWindow
+    });
+    if !std::env::args().any(|a| a == "--hidden") {
+        show(&ui);
+    }
+    slint::run_event_loop_until_quit().expect("event loop");
+}

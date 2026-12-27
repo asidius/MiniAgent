@@ -1,0 +1,323 @@
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import "../assets/JetBrainsMono-Regular.ttf";
+import "../assets/JetBrainsMono-Bold.ttf";
+
+export struct AgentRow { id: string, name: string, installed: bool, is-default: bool, can-install: bool }
+export struct MeterRow { title: string, detail: string, used: float }
+export struct ModelRow { name: string, server: string }
+export struct AccountRow { agent: string, name: string, label: string, active: bool }
+
+global C {
+    out property <color> bg: #0f0b09;
+    out property <color> panel: #1a1411;
+    out property <color> line: #32261f;
+    out property <color> text: #eadfce;
+    out property <color> dim: #9c8a7a;
+    out property <color> accent: #d9853b;
+    out property <color> tint: #33231a;
+    out property <color> warn: #cf6a5f;
+}
+
+component T inherits Text { color: C.text; font-size: 13px; vertical-alignment: center; overflow: elide; }
+component Dim inherits T { color: C.dim; font-size: 11px; }
+
+component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 30px;
+    min-width: label.preferred-width + 22px;
+    horizontal-stretch: 0;
+    border-radius: 6px;
+    opacity: enabled ? 1 : 0.4;
+    background: primary ? C.accent : area.has-hover ? C.tint : transparent;
+    border-width: primary ? 0 : 1px;
+    border-color: C.line;
+    label := T { text: root.text; color: root.primary ? C.bg : C.text; font-weight: root.primary ? 700 : 400; horizontal-alignment: center; }
+    area := TouchArea { mouse-cursor: pointer; clicked => { if (root.enabled) { root.clicked(); } } }
+}
+
+component Card inherits Rectangle {
+    in property <bool> selected;
+    background: selected ? C.tint : C.panel;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: selected ? C.accent.with-alpha(0.55) : C.line;
+}
+
+component Toggle inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> hint;
+    in-out property <bool> checked;
+    callback toggled;
+    spacing: 12px;
+    VerticalLayout { horizontal-stretch: 1; alignment: center; T { text: root.text; } Dim { text: root.hint; } }
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 40px; height: 22px; border-radius: 11px;
+            background: root.checked ? C.accent : C.line;
+            Rectangle { width: 16px; height: 16px; border-radius: 8px; y: 3px; x: root.checked ? 21px : 3px; background: root.checked ? C.bg : C.dim; animate x { duration: 120ms; } }
+            TouchArea { mouse-cursor: pointer; clicked => { root.checked = !root.checked; root.toggled(); } }
+        }
+    }
+}
+
+export component Main inherits Window {
+    title: "MiniAgent";
+    icon: @image-url("../assets/icon.png");
+    preferred-width: 820px;
+    preferred-height: 580px;
+    min-width: 760px;
+    min-height: 540px;
+    background: C.bg;
+    default-font-family: "JetBrains Mono";
+
+    in-out property <int> tab: 0;
+    in property <[AgentRow]> agents;
+    in property <[MeterRow]> meters;
+    in property <[ModelRow]> models;
+    in property <[AccountRow]> accounts;
+    in property <string> default-name: "none";
+    in property <string> speech: "Hi! Pick an agent and I'll look after it.";
+    in property <int> mood: 0;
+    in property <[string]> linkable;
+    in-out property <int> model-agent: 0;
+    in-out property <string> prompt;
+    in-out property <string> work-dir;
+    in-out property <string> custom-url;
+    in-out property <bool> unattended;
+    in-out property <bool> crash-watch;
+    in-out property <bool> autostart;
+    in property <bool> has-crash;
+
+    callback launch(string);
+    callback console();
+    callback ask(string);
+    callback make(string);
+    callback set-default(string);
+    callback install(string);
+    callback run-local(int);
+    callback use-local(int);
+    callback rescan();
+    callback pull(string);
+    callback add-account(string, string);
+    callback use-account(string, string);
+    callback remove-account(string, string);
+    callback settings-changed();
+    callback edit-instructions();
+    callback sync();
+    callback get(string);
+    callback diagnose();
+    callback mute();
+    callback refresh();
+
+    HorizontalLayout {
+        // Mini and the tabs
+        Rectangle {
+            width: 220px;
+            background: C.panel;
+            VerticalLayout {
+                padding: 14px;
+                spacing: 8px;
+                T { text: "MiniAgent"; font-size: 17px; font-weight: 700; horizontal-alignment: center; }
+                Image {
+                    height: 170px;
+                    image-fit: contain;
+                    source: root.mood == 1 ? @image-url("../assets/worried.png") : root.mood == 2 ? @image-url("../assets/sad.png")
+                        : root.mood == 3 ? @image-url("../assets/transform.png") : @image-url("../assets/secured.png");
+                }
+                Card {
+                    height: 64px;
+                    T { x: 8px; width: parent.width - 16px; text: root.speech; wrap: word-wrap; font-size: 11px; horizontal-alignment: center; }
+                }
+                for name[i] in ["Home", "Agents", "Local models", "Accounts", "Settings"]: Rectangle {
+                    height: 32px;
+                    border-radius: 6px;
+                    background: root.tab == i ? C.tint : hit.has-hover ? C.line : transparent;
+                    T { x: 12px; text: name; color: root.tab == i ? C.accent : C.text; }
+                    hit := TouchArea { mouse-cursor: pointer; clicked => { root.tab = i; } }
+                }
+                Rectangle { vertical-stretch: 1; }
+                Dim { text: "Default: " + root.default-name; horizontal-alignment: center; }
+            }
+        }
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+
+            if root.tab == 0: VerticalLayout {
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    LineEdit { placeholder-text: "Ask your default agent..."; text <=> root.prompt; accepted => { root.ask(root.prompt); } }
+                    Btn { text: "Ask"; primary: true; clicked => { root.ask(root.prompt); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Btn { text: "Launch"; clicked => { root.launch(""); } }
+                    Btn { text: "Console"; clicked => { root.console(); } }
+                    Btn { text: "Make theme"; clicked => { root.make("theme"); } }
+                    Btn { text: "Make app"; clicked => { root.make("app"); } }
+                    Btn { text: "Make game"; clicked => { root.make("game"); } }
+                    Rectangle { }
+                }
+                if root.has-crash: Card {
+                    height: 44px;
+                    selected: true;
+                    HorizontalLayout {
+                        padding: 7px;
+                        spacing: 8px;
+                        T { text: "A program crashed."; horizontal-stretch: 1; }
+                        Btn { text: "Diagnose"; primary: true; clicked => { root.diagnose(); } }
+                        Btn { text: "Mute it"; clicked => { root.mute(); } }
+                    }
+                }
+                HorizontalLayout {
+                    T { text: "Usage"; font-weight: 700; horizontal-stretch: 1; }
+                    Btn { text: "Refresh"; clicked => { root.refresh(); } }
+                }
+                ScrollView {
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 6px;
+                        padding-right: 8px;
+                        if root.meters.length == 0: Dim { text: "Nothing yet. Sign in to Claude Code or Codex and use it once."; }
+                        for m in root.meters: Card {
+                            height: m.used < 0 ? 38px : 50px;
+                            T { x: 10px; y: 9px; height: 18px; width: parent.width * 0.5 - 10px; text: m.title; }
+                            Dim { x: parent.width * 0.5; y: 9px; height: 18px; width: parent.width * 0.5 - 10px; text: m.detail; horizontal-alignment: right; }
+                            if m.used >= 0: Rectangle {
+                                x: 10px; y: 34px; height: 5px; width: parent.width - 20px; background: C.line; border-radius: 2px;
+                                Rectangle { x: 0; height: 100%; width: parent.width * clamp(m.used, 0, 1); background: m.used > 0.9 ? C.warn : C.accent; border-radius: 2px; }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.tab == 1: ScrollView {
+                VerticalLayout {
+                    alignment: start;
+                    spacing: 6px;
+                    padding-right: 8px;
+                    for a in root.agents: Card {
+                        height: 44px;
+                        selected: a.is-default;
+                        HorizontalLayout {
+                            padding: 7px;
+                            padding-left: 12px;
+                            spacing: 8px;
+                            T { text: a.name; horizontal-stretch: 1; }
+                            Dim { text: a.installed ? (a.is-default ? "default" : "installed") : ""; }
+                            if a.installed && !a.is-default: Btn { text: "Set default"; clicked => { root.set-default(a.id); } }
+                            if a.installed: Btn { text: "Launch"; primary: true; clicked => { root.launch(a.id); } }
+                            if !a.installed: Btn { text: a.can-install ? "Install" : "Get"; clicked => { root.install(a.id); } }
+                        }
+                    }
+                }
+            }
+
+            if root.tab == 2: VerticalLayout {
+                spacing: 10px;
+                Dim { text: "Ollama and LM Studio are found on their own. Run a model with:"; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for n[i] in root.linkable: Btn { text: n; primary: root.model-agent == i; clicked => { root.model-agent = i; } }
+                    Rectangle { }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    LineEdit { placeholder-text: "Another machine, e.g. http://192.168.1.20:11434"; text <=> root.custom-url; accepted => { root.settings-changed(); root.rescan(); } }
+                    Btn { text: "Scan"; clicked => { root.settings-changed(); root.rescan(); } }
+                }
+                ScrollView {
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 6px;
+                        padding-right: 8px;
+                        if root.models.length == 0: Dim { text: "No running model server found."; }
+                        for m[i] in root.models: Card {
+                            height: 44px;
+                            HorizontalLayout {
+                                padding: 7px;
+                                padding-left: 12px;
+                                spacing: 8px;
+                                T { text: m.name; horizontal-stretch: 1; }
+                                Dim { text: m.server; }
+                                Btn { text: "Make default"; clicked => { root.use-local(i); } }
+                                Btn { text: "Run"; primary: true; clicked => { root.run-local(i); } }
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    pull-name := LineEdit { placeholder-text: "Ollama model to pull"; }
+                    Btn { text: "Download"; clicked => { root.pull(pull-name.text); } }
+                    Btn { text: "Get Ollama"; clicked => { root.get("ollama"); } }
+                    Btn { text: "LM Studio"; clicked => { root.get("lmstudio"); } }
+                }
+            }
+
+            if root.tab == 3: VerticalLayout {
+                spacing: 10px;
+                Dim { text: "Keep several sign-ins side by side. New sessions use the one marked in use."; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    acc-name := LineEdit { placeholder-text: "Account name, e.g. Work"; }
+                    for a in ["claude", "codex", "grok"]: Btn { text: "Add " + a; clicked => { root.add-account(a, acc-name.text); acc-name.text = ""; } }
+                }
+                ScrollView {
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 6px;
+                        padding-right: 8px;
+                        for a in root.accounts: Card {
+                            height: 44px;
+                            selected: a.active;
+                            HorizontalLayout {
+                                padding: 7px;
+                                padding-left: 12px;
+                                spacing: 8px;
+                                T { text: a.label; horizontal-stretch: 1; }
+                                if a.active: Dim { text: "in use"; }
+                                if !a.active: Btn { text: "Use"; clicked => { root.use-account(a.agent, a.name); } }
+                                if a.name != "": Btn { text: "Forget"; clicked => { root.remove-account(a.agent, a.name); } }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.tab == 4: VerticalLayout {
+                alignment: start;
+                spacing: 14px;
+                Toggle { text: "Unattended mode"; hint: "Agents run commands without asking first."; checked <=> root.unattended; toggled => { root.settings-changed(); } }
+                Toggle { text: "Watch for crashes"; hint: "Offer to hand a crashed program to your agent."; checked <=> root.crash-watch; toggled => { root.settings-changed(); } }
+                Toggle { text: "Start with Windows"; hint: "Starts hidden in the tray."; checked <=> root.autostart; toggled => { root.settings-changed(); } }
+                VerticalLayout {
+                    spacing: 4px;
+                    T { text: "Work folder"; }
+                    LineEdit { placeholder-text: "Blank uses %USERPROFILE%\\Work"; text <=> root.work-dir; edited => { root.settings-changed(); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Btn { text: "Edit shared instructions"; clicked => { root.edit-instructions(); } }
+                    Btn { text: "Sync to agents"; clicked => { root.sync(); } }
+                    Rectangle { }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Btn { text: "Claude desktop"; clicked => { root.get("claude-app"); } }
+                    Btn { text: "ChatGPT desktop"; clicked => { root.get("chatgpt-app"); } }
+                    Btn { text: "Updates"; clicked => { root.get("updates"); } }
+                    Rectangle { }
+                }
+                Dim { text: "Win+Ctrl+Shift+A launch   Win+Ctrl+X open   Win+Ctrl+` console"; }
+            }
+        }
+    }
+}

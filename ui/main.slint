@@ -341,6 +341,7 @@ export component Main inherits Window {
         Rectangle {
             width: 220px;
             background: C.side;
+            Image { x: 0; y: 0; width: parent.width; height: parent.height; source: @image-url("../assets/grain.png"); horizontal-tiling: repeat; vertical-tiling: repeat; }
             TouchArea {
                 y: 0; height: 60px;
                 pointer-event(e) => { if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) { root.drag-window(); } }
@@ -415,6 +416,7 @@ export component Main inherits Window {
         Rectangle {
             background: C.bg;
 
+            Image { x: 0; y: 0; width: parent.width; height: parent.height; source: @image-url("../assets/grain.png"); horizontal-tiling: repeat; vertical-tiling: repeat; }
             // The title strip: drag it, or double click to fill the screen.
             TouchArea {
                 y: 0; height: 30px;

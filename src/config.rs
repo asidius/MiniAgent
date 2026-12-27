@@ -11,6 +11,9 @@ pub struct Account {
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Config {
+    /// Who the Chat tab talks to: "hermes", otherwise Claude.
+    #[serde(default)]
+    pub chat: String,
     pub default_agent: String,
     pub work_dir: String,
     /// Let agents act without asking first.
@@ -25,7 +28,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { default_agent: String::new(), work_dir: String::new(), unattended: false, crash_watch: true,
+        Config { chat: String::new(), default_agent: String::new(), work_dir: String::new(), unattended: false, crash_watch: true,
             muted: vec![], custom_url: String::new(), accounts: vec![], active: Default::default() }
     }
 }

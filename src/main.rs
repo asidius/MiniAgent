@@ -3,6 +3,7 @@ mod agents;
 mod chat;
 mod config;
 mod crash;
+mod hermes;
 mod local;
 mod sys;
 mod update;
@@ -31,6 +32,7 @@ enum Done {
     /// From the chat numbered so.
     Chat(u64, chat::Ev),
     Folder(String),
+    Past(u64, Result<Vec<(String, String)>, String>),
 }
 
 #[derive(Default)]
@@ -53,6 +55,8 @@ struct Talk {
     account: Vec<(String, String)>,
     rows: Rc<VecModel<ChatRow>>,
     ask: Option<(String, serde_json::Value)>,
+    /// Loading a saved Hermes chat, which replays it.
+    replay: bool,
 }
 
 impl Talk {
@@ -75,6 +79,7 @@ impl Talk {
     fn end(&mut self) {
         self.session = None;
         self.ask = None;
+        self.replay = false;
         self.number += 1;
     }
 
@@ -83,6 +88,25 @@ impl Talk {
         self.id = None;
         self.rows.set_vec(vec![]);
     }
+}
+
+fn backend(cfg: &config::Config) -> chat::Kind {
+    if cfg.chat == "hermes" { chat::Kind::Hermes } else { chat::Kind::Claude }
+}
+
+/// Start the chosen agent's program for this chat.
+fn connect(s: &mut State, tx: &mpsc::Sender<Done>) -> Result<(), String> {
+    let (tx, n) = (tx.clone(), s.talk.number);
+    let session = chat::Session::start(backend(&s.cfg), &s.cfg.work_dir(), &s.talk.account, s.talk.id.as_deref(), s.cfg.unattended, move |e| {
+        let _ = tx.send(Done::Chat(n, e));
+    })?;
+    s.talk.session = Some(session);
+    Ok(())
+}
+
+fn chosen(s: &State) -> Vec<(String, String)> {
+    let id = if backend(&s.cfg) == chat::Kind::Hermes { "hermes" } else { "claude" };
+    s.cfg.env_for(id)
 }
 
 fn idle(ui: &Main) {
@@ -97,7 +121,7 @@ fn send(ui: &Main, s: &mut State, tx: &mpsc::Sender<Done>, text: &str) {
     }
     ui.set_tab(5);
     ui.set_show_past(false);
-    let account = s.cfg.env_for("claude");
+    let account = chosen(s);
     if account != s.talk.account {
         s.talk.reset();
         s.talk.account = account.clone();
@@ -105,20 +129,13 @@ fn send(ui: &Main, s: &mut State, tx: &mpsc::Sender<Done>, text: &str) {
     if s.talk.session.is_none() {
         let extra: Vec<_> = s.cfg.all_accounts().into_iter().filter(|a| a.1 != "Main").map(|a| a.2).collect();
         let _ = config::sync(&config::home(), &extra);
-        let (tx, n) = (tx.clone(), s.talk.number);
-        let started = chat::Session::start(&s.cfg.work_dir(), &account, s.talk.id.as_deref(), s.cfg.unattended, move |e| {
-            let _ = tx.send(Done::Chat(n, e));
-        });
-        match started {
-            Ok(x) => s.talk.session = Some(x),
-            Err(e) => {
-                s.talk.push(3, e.as_str());
-                return say(ui, MOOD_SAD, "I couldn't start Claude.");
-            }
+        if let Err(e) = connect(s, tx) {
+            s.talk.push(3, e.as_str());
+            return say(ui, MOOD_SAD, "I couldn't start it.");
         }
     }
     if let Some(x) = &mut s.talk.session {
-        x.send(&chat::user(text));
+        x.say(text);
     }
     s.talk.push(0, text);
     ui.set_draft("".into());
@@ -129,10 +146,27 @@ fn send(ui: &Main, s: &mut State, tx: &mpsc::Sender<Done>, text: &str) {
 fn heard(ui: &Main, t: &mut Talk, e: chat::Ev) {
     match e {
         chat::Ev::Session(id) => t.id = Some(id),
+        chat::Ev::Hello => {
+            if let Some(x) = &mut t.session {
+                x.hello();
+            }
+        }
+        chat::Ev::Ready(new) => {
+            t.replay = false;
+            if let Some(x) = &mut t.session {
+                t.id = x.ready(new);
+            }
+        }
+        // Only a saved chat being loaded; live messages are already shown.
+        chat::Ev::User(text) => {
+            if t.replay {
+                t.push(0, text);
+            }
+        }
         chat::Ev::Start => t.push(1, ""),
         chat::Ev::Delta(d) => t.append(&d),
         chat::Ev::Tool(w) => t.push(2, w),
-        chat::Ev::Ask { id, tool, what, input } => {
+        chat::Ev::Ask { id, tool, what, input, choices } => {
             // Its multiple-choice box has no screen here yet.
             if tool == "AskUserQuestion" {
                 if let Some(x) = &mut t.session {
@@ -143,16 +177,23 @@ fn heard(ui: &Main, t: &mut Talk, e: chat::Ev) {
             // Show all of what is being approved.
             let detail = input["command"].as_str().map(|c| format!("{tool}: {c}")).unwrap_or(what);
             t.ask = Some((id, input));
+            ui.set_stacked(choices.len() > 5 || choices.iter().any(|c| c.1.len() > 18));
+            ui.set_choices(list(choices.into_iter().map(|(id, name)| ChoiceRow { id: id.into(), name: name.into() }).collect()));
             ui.set_asking(detail.into());
             say(ui, MOOD_WORRIED, "Can I do this?");
         }
         chat::Ev::Unsupported(id) => {
             if let Some(x) = &mut t.session {
-                x.send(&chat::refuse(&id));
+                x.refuse(&id);
             }
         }
         chat::Ev::Done(error) => {
             idle(ui);
+            // A chat that never opened cannot take messages.
+            if error.is_some() && t.session.as_ref().is_some_and(|x| x.kind == chat::Kind::Hermes && !x.is_open()) {
+                t.session = None;
+                t.replay = false;
+            }
             match error {
                 Some(e) => {
                     t.push(3, e);
@@ -165,9 +206,9 @@ fn heard(ui: &Main, t: &mut Talk, e: chat::Ev) {
             t.session = None;
             if ui.get_busy() {
                 idle(ui);
-                let why = if why.is_empty() { "Claude Code closed unexpectedly.".to_string() } else { why };
+                let why = if why.is_empty() { "The agent closed unexpectedly.".to_string() } else { why };
                 t.push(3, why);
-                say(ui, MOOD_SAD, "I lost Claude.");
+                say(ui, MOOD_SAD, "I lost the connection.");
             }
         }
     }
@@ -299,6 +340,7 @@ fn main() {
         ui.set_custom_url(s.cfg.custom_url.clone().into());
         ui.set_linkable(list(local::LINKABLE.iter().map(|&s| s.into()).collect()));
         ui.set_chat(ModelRc::from(s.talk.rows.clone()));
+        ui.set_hermes(s.cfg.chat == "hermes");
         ui.set_folder(s.cfg.work_dir().to_string_lossy().into_owned().into());
         redraw(&ui, &s);
     }
@@ -379,7 +421,14 @@ fn main() {
         let tx = tx.clone();
         on!(on_ask, |ui, s, p| {
             // Claude answers here; other agents still open a terminal.
-            if s.cfg.default_agent == "claude" || s.cfg.default_agent.is_empty() {
+            if s.cfg.default_agent == "claude" || s.cfg.default_agent == "hermes" || s.cfg.default_agent.is_empty() {
+                let want = if s.cfg.default_agent == "hermes" { "hermes" } else { "claude" };
+                if s.cfg.chat != want && !ui.get_busy() {
+                    s.cfg.chat = want.into();
+                    s.cfg.save();
+                    s.talk.reset();
+                    ui.set_hermes(want == "hermes");
+                }
                 send(&ui, &mut s, &tx, &p);
             } else {
                 report(&ui, run_default(&s, &p, false));
@@ -394,19 +443,19 @@ fn main() {
     on!(on_stop, |ui, s| {
         if let Some((id, _)) = s.talk.ask.take() {
             if let Some(x) = &mut s.talk.session {
-                x.send(&chat::deny(&id, "Stopped by the user."));
+                x.answer(&id, &serde_json::Value::Null, None);
             }
         }
         if let Some(x) = &mut s.talk.session {
-            x.send(&chat::interrupt());
+            x.stop();
         }
         ui.set_asking("".into());
+        say(&ui, MOOD_OK, "Stopping.");
     });
-    on!(on_allow, |ui, s, yes| {
+    on!(on_allow, |ui, s, choice| {
         if let Some((id, input)) = s.talk.ask.take() {
-            let reply = if yes { chat::allow(&id, &input) } else { chat::deny(&id, "The user said no.") };
             if let Some(x) = &mut s.talk.session {
-                x.send(&reply);
+                x.answer(&id, &input, Some(choice.as_str()));
             }
         }
         ui.set_asking("".into());
@@ -418,12 +467,47 @@ fn main() {
         ui.set_show_past(false);
         say(&ui, MOOD_OK, "Fresh start!");
     });
+    on!(on_switch, |ui, s, hermes| {
+        let want = if hermes { "hermes" } else { "claude" };
+        if ui.get_busy() || (s.cfg.chat == "hermes") == hermes {
+            return;
+        }
+        s.cfg.chat = want.into();
+        s.cfg.save();
+        s.talk.reset();
+        ui.set_hermes(hermes);
+        ui.set_show_past(false);
+    });
+    let hist = tx.clone();
     on!(on_history, |ui, s| {
+        if backend(&s.cfg) == chat::Kind::Hermes {
+            ui.set_past(list(Vec::new()));
+            ui.set_loading(true);
+            ui.set_show_past(true);
+            let (tx, n, dir) = (hist.clone(), s.talk.number, s.cfg.work_dir());
+            std::thread::spawn(move || {
+                let _ = tx.send(Done::Past(n, hermes::history(&dir)));
+            });
+            return;
+        }
+        ui.set_loading(false);
         let dir = s.cfg.account_dir("claude", &s.cfg.active.get("claude").cloned().unwrap_or_default()).unwrap_or_default();
         ui.set_past(list(chat::history(&dir, &s.cfg.work_dir()).into_iter().map(|(id, title)| PastRow { id: id.into(), title: title.into() }).collect()));
         ui.set_show_past(true);
     });
+    let load = tx.clone();
     on!(on_resume, |ui, s, id| {
+        if backend(&s.cfg) == chat::Kind::Hermes {
+            s.talk.reset();
+            s.talk.account = chosen(&s);
+            s.talk.id = Some(id.into());
+            s.talk.replay = true;
+            if let Err(e) = connect(&mut s, &load) {
+                s.talk.push(3, e.as_str());
+            }
+            ui.set_show_past(false);
+            return;
+        }
         let dir = s.cfg.account_dir("claude", &s.cfg.active.get("claude").cloned().unwrap_or_default()).unwrap_or_default();
         s.talk.reset();
         s.talk.account = s.cfg.env_for("claude");
@@ -449,7 +533,8 @@ fn main() {
         if let Some(id) = &s.talk.id {
             args = vec!["--resume".to_string(), id.clone()];
         }
-        let script = agents::script(&s.cfg.env_for("claude"), "claude", &args);
+        let cmd = if backend(&s.cfg) == chat::Kind::Hermes { "hermes" } else { "claude" };
+        let script = agents::script(&chosen(&s), cmd, &args);
         // Two programs must not write one chat at once.
         let r = sys::terminal(&script, &s.cfg.work_dir(), false);
         if r.is_ok() {
@@ -670,6 +755,19 @@ fn main() {
                         let mut s = state.borrow_mut();
                         if n == s.talk.number {
                             heard(&ui, &mut s.talk, e);
+                        }
+                    }
+                    Done::Past(n, result) => {
+                        let s = state.borrow_mut();
+                        if n == s.talk.number {
+                            ui.set_loading(false);
+                            match result {
+                                Ok(rows) => ui.set_past(list(rows.into_iter().map(|(id, title)| PastRow { id: id.into(), title: title.into() }).collect())),
+                                Err(e) => {
+                                    ui.set_show_past(false);
+                                    s.talk.push(3, e);
+                                }
+                            }
                         }
                     }
                     Done::Folder(p) => {

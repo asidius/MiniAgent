@@ -56,6 +56,9 @@ pub fn installed(cmd: &str) -> bool {
     if let Some(h) = std::env::var_os("USERPROFILE") {
         dirs.push(std::path::Path::new(&h).join(".local/bin"));
     }
+    if let Some(l) = std::env::var_os("LOCALAPPDATA") {
+        dirs.push(std::path::Path::new(&l).join("hermes/bin"));
+    }
     let exts: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".ps1", ".bat"] } else { &[""] };
     dirs.iter().any(|d| exts.iter().any(|e| d.join(format!("{cmd}{e}")).is_file()))
 }

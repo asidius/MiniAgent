@@ -1,0 +1,170 @@
+//! Hermes run hidden as `hermes acp`: JSON-RPC 2.0, one message per line.
+use crate::chat::Ev;
+use serde_json::{json, Value};
+use std::{io::{BufRead, BufReader, Write}, path::{Path, PathBuf}, process::{Command, Stdio}};
+
+const HELLO: u64 = 1;
+const OPEN: u64 = 2;
+const LIST: u64 = 3;
+
+fn request(id: u64, method: &str, params: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+}
+
+pub fn hello() -> Value {
+    request(HELLO, "initialize", json!({"protocolVersion": 1, "clientCapabilities": {}}))
+}
+
+pub fn open(dir: &Path, resume: Option<&str>) -> Value {
+    let mut p = json!({"cwd": dir.to_string_lossy(), "mcpServers": []});
+    match resume {
+        Some(id) => {
+            p["sessionId"] = id.into();
+            request(OPEN, "session/load", p)
+        }
+        None => request(OPEN, "session/new", p),
+    }
+}
+
+pub fn prompt(id: u64, session: &str, text: &str) -> Value {
+    request(id, "session/prompt", json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]}))
+}
+
+pub fn cancel(session: &str) -> Value {
+    json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}})
+}
+
+/// `id` is the request's id as JSON text; `option` None dismisses it.
+pub fn answer(id: &str, option: Option<&str>) -> Value {
+    let outcome = match option {
+        Some(o) => json!({"outcome": "selected", "optionId": o}),
+        None => json!({"outcome": "cancelled"}),
+    };
+    json!({"jsonrpc": "2.0", "id": serde_json::from_str::<Value>(id).unwrap_or(Value::Null), "result": {"outcome": outcome}})
+}
+
+pub fn refuse(id: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": serde_json::from_str::<Value>(id).unwrap_or(Value::Null), "error": {"code": -32601, "message": "not supported"}})
+}
+
+fn error_text(e: &Value) -> String {
+    let message = e["message"].as_str().unwrap_or("Hermes reported an error.");
+    match e["data"].as_str().or_else(|| e["data"]["details"].as_str()) {
+        Some(d) => format!("{message}: {d}"),
+        None => message.to_string(),
+    }
+}
+
+pub fn parse(line: &str) -> Vec<Ev> {
+    let Ok(v) = serde_json::from_str::<Value>(line) else { return vec![] };
+    let params = &v["params"];
+    match v["method"].as_str() {
+        Some("session/update") => {
+            let u = &params["update"];
+            let text = || u["content"]["text"].as_str().map(str::to_string);
+            match u["sessionUpdate"].as_str().unwrap_or_default() {
+                "agent_message_chunk" => text().map(Ev::Delta).into_iter().collect(),
+                "user_message_chunk" => text().map(Ev::User).into_iter().collect(),
+                "tool_call" => vec![Ev::Tool(u["title"].as_str().unwrap_or("Using a tool").to_string())],
+                _ => vec![],
+            }
+        }
+        Some("session/request_permission") => {
+            let call = &params["toolCall"];
+            let mut what = call["title"].as_str().unwrap_or("Hermes wants to do something").to_string();
+            // Show all of what is being approved.
+            if let Some(c) = call["rawInput"]["command"].as_str() {
+                if !what.contains(c) {
+                    what = format!("{what}\n{c}");
+                }
+            }
+            let choices = params["options"].as_array().into_iter().flatten()
+                .filter_map(|o| Some((o["optionId"].as_str()?.to_string(), o["name"].as_str()?.to_string())))
+                .collect();
+            vec![Ev::Ask { id: v["id"].to_string(), tool: String::new(), what, input: Value::Null, choices }]
+        }
+        Some(_) if !v["id"].is_null() => vec![Ev::Unsupported(v["id"].to_string())],
+        Some(_) => vec![],
+        None => {
+            let error = v.get("error").filter(|e| !e.is_null());
+            match (v["id"].as_u64(), error) {
+                (Some(_), Some(e)) => vec![Ev::Done(Some(error_text(e)))],
+                (Some(HELLO), None) => vec![Ev::Hello],
+                (Some(OPEN), None) => vec![Ev::Ready(v["result"]["sessionId"].as_str().map(str::to_string))],
+                (Some(_), None) => vec![Ev::Done(None)],
+                _ => vec![],
+            }
+        }
+    }
+}
+
+/// Where the Windows installer puts the command, since this app's PATH may be old.
+pub fn program() -> PathBuf {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        for name in ["hermes.exe", "hermes.cmd"] {
+            let p = Path::new(&local).join("hermes").join("bin").join(name);
+            if p.is_file() {
+                return p;
+            }
+        }
+    }
+    "hermes".into()
+}
+
+pub fn command(unattended: bool) -> Command {
+    let mut c = Command::new(program());
+    c.arg("acp");
+    if unattended {
+        c.arg("--yolo");
+    }
+    c
+}
+
+/// Past chats for a folder, newest first: (id, title). Asks a short-lived Hermes.
+pub fn history(dir: &Path) -> Result<Vec<(String, String)>, String> {
+    let mut c = command(false);
+    c.current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    crate::chat::hide(&mut c);
+    let mut child = c.spawn().map_err(|e| format!("Could not start Hermes ({e})."))?;
+    let (mut stdin, stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+    let _ = writeln!(stdin, "{}", hello());
+    let mut out = Err("Hermes closed without answering.".to_string());
+    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        if v["id"] == HELLO {
+            let _ = writeln!(stdin, "{}", request(LIST, "session/list", json!({"cwd": dir.to_string_lossy()})));
+        } else if v["id"] == LIST {
+            out = match v.get("error") {
+                Some(e) => Err(error_text(e)),
+                None => Ok(past(&v["result"])),
+            };
+            break;
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    out
+}
+
+fn past(result: &Value) -> Vec<(String, String)> {
+    result["sessions"].as_array().into_iter().flatten().filter_map(|s| {
+        let id = s["sessionId"].as_str()?;
+        Some((id.to_string(), s["title"].as_str().unwrap_or("Untitled chat").chars().take(60).collect()))
+    }).take(30).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_acp() {
+        assert_eq!(parse(r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"h1"}}"#), [Ev::Ready(Some("h1".into()))]);
+        assert_eq!(parse(r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"yo"}}}}"#), [Ev::Delta("yo".into())]);
+        let ask = parse(r#"{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"toolCall":{"title":"rm x"},"options":[{"optionId":"deny","name":"Deny","kind":"reject_once"}]}}"#);
+        assert!(matches!(&ask[..], [Ev::Ask { id, choices, .. }] if id == "7" && choices[0].0 == "deny"));
+        assert_eq!(answer("7", Some("deny"))["id"], 7);
+        assert_eq!(parse(r#"{"jsonrpc":"2.0","id":10,"result":{"stopReason":"end_turn"}}"#), [Ev::Done(None)]);
+        assert_eq!(parse(r#"{"jsonrpc":"2.0","id":10,"error":{"code":-1,"message":"no model"}}"#), [Ev::Done(Some("no model".into()))]);
+    }
+}

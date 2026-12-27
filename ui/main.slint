@@ -3,6 +3,7 @@ import "../assets/JetBrainsMono-Regular.ttf";
 import "../assets/JetBrainsMono-Bold.ttf";
 
 export struct ChatRow { kind: int, text: string }
+export struct ChoiceRow { id: string, name: string }
 export struct PastRow { id: string, title: string }
 export struct AgentRow { id: string, name: string, installed: bool, is-default: bool, can-install: bool }
 export struct MeterRow { title: string, detail: string, used: float }
@@ -143,7 +144,12 @@ export component Main inherits Window {
     in property <string> folder;
     callback send(string);
     callback stop();
-    callback allow(bool);
+    callback allow(string);
+    callback switch(bool);
+    in property <[ChoiceRow]> choices;
+    in property <bool> stacked;
+    in property <bool> hermes;
+    in property <bool> loading;
     callback new-chat();
     callback history();
     callback resume(string);
@@ -212,6 +218,12 @@ export component Main inherits Window {
                 spacing: 10px;
                 HorizontalLayout {
                     spacing: 8px;
+                    Btn { text: "Claude"; primary: !root.hermes; enabled: !root.busy; clicked => { root.switch(false); } }
+                    Btn { text: "Hermes"; primary: root.hermes; enabled: !root.busy; clicked => { root.switch(true); } }
+                    Rectangle { }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
                     T { text: root.folder; horizontal-stretch: 1; color: C.dim; font-size: 11px; }
                     Btn { text: "Folder"; enabled: !root.busy; clicked => { root.browse(); } }
                     Btn { text: root.show-past ? "Back" : "History"; enabled: !root.busy; clicked => { if (root.show-past) { root.show-past = false; } else { root.history(); } } }
@@ -223,7 +235,7 @@ export component Main inherits Window {
                         alignment: start;
                         spacing: 6px;
                         padding-right: 8px;
-                        if root.past.length == 0: Dim { text: "No past chats in this folder."; }
+                        if root.past.length == 0: Dim { text: root.loading ? "Looking..." : "No past chats in this folder."; }
                         for p in root.past: Card {
                             height: 38px;
                             T { x: 12px; width: parent.width - 24px; text: p.title; }
@@ -247,7 +259,7 @@ export component Main inherits Window {
                         alignment: start;
                         spacing: 8px;
                         padding-right: 10px;
-                        if root.chat.length == 0: Dim { text: "Ask Claude anything. It works in the folder shown above."; }
+                        if root.chat.length == 0: Dim { text: "Ask " + (root.hermes ? "Hermes" : "Claude") + " anything. It works in the folder shown above."; }
                         for row in root.chat: Bubble { entry: row; }
                         if root.busy && root.asking == "": Dim { text: "Mini is working..."; }
                     }
@@ -258,17 +270,20 @@ export component Main inherits Window {
                         padding: 10px;
                         spacing: 8px;
                         Text { text: "Allow this?\n" + root.asking; color: C.text; font-size: 12px; wrap: word-wrap; }
-                        HorizontalLayout {
+                        if !root.stacked: HorizontalLayout {
                             spacing: 8px;
                             alignment: end;
-                            Btn { text: "Deny"; clicked => { root.allow(false); } }
-                            Btn { text: "Allow"; primary: true; clicked => { root.allow(true); } }
+                            for c in root.choices: Btn { text: c.name; primary: c.id == "allow" || c.id == "allow_once"; clicked => { root.allow(c.id); } }
+                        }
+                        if root.stacked: VerticalLayout {
+                            spacing: 6px;
+                            for c in root.choices: Btn { text: c.name; clicked => { root.allow(c.id); } }
                         }
                     }
                 }
                 HorizontalLayout {
                     spacing: 8px;
-                    LineEdit { placeholder-text: "Message Claude..."; text <=> root.draft; accepted => { root.send(root.draft); } }
+                    LineEdit { placeholder-text: "Message " + (root.hermes ? "Hermes" : "Claude") + "..."; text <=> root.draft; accepted => { root.send(root.draft); } }
                     if !root.busy: Btn { text: "Send"; primary: true; clicked => { root.send(root.draft); } }
                     if root.busy: Btn { text: "Stop"; clicked => { root.stop(); } }
                 }

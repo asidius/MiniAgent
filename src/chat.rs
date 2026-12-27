@@ -1,15 +1,22 @@
-//! Claude Code run hidden, talked to over its streaming JSON protocol.
+//! An agent run hidden and talked to over its own protocol: Claude Code here, Hermes in `hermes.rs`.
+use crate::hermes;
 use serde_json::{json, Value};
 use std::{fs, io::{BufRead, BufReader, Read, Write}, path::{Path, PathBuf}, process::{Child, ChildStdin, Command, Stdio}, time::SystemTime};
 
 #[derive(Debug, PartialEq)]
 pub enum Ev {
     Session(String),
+    /// Hermes answered the greeting.
+    Hello,
+    /// Hermes has the chat open; a new one comes with its id.
+    Ready(Option<String>),
+    /// Something you said, replayed from a saved chat.
+    User(String),
     /// A new reply bubble starts.
     Start,
     Delta(String),
     Tool(String),
-    Ask { id: String, tool: String, what: String, input: Value },
+    Ask { id: String, tool: String, what: String, input: Value, choices: Vec<(String, String)> },
     /// A request this app cannot handle; it must still be answered.
     Unsupported(String),
     Done(Option<String>),
@@ -50,7 +57,8 @@ pub fn parse(line: &str) -> Vec<Ev> {
                 return vec![Ev::Unsupported(id)];
             }
             let tool = r["tool_name"].as_str().unwrap_or("tool").to_string();
-            vec![Ev::Ask { id, what: describe(&tool, &r["input"]), tool, input: r["input"].clone() }]
+            let choices = vec![("deny".into(), "Deny".into()), ("allow".into(), "Allow".into())];
+            vec![Ev::Ask { id, what: describe(&tool, &r["input"]), tool, input: r["input"].clone(), choices }]
         }
         "result" => vec![Ev::Done((v["is_error"] == true).then(|| v["result"].as_str().unwrap_or("Claude Code stopped with an error.").to_string()))],
         _ => vec![],
@@ -97,28 +105,51 @@ fn program() -> PathBuf {
     "claude".into()
 }
 
+pub fn hide(_c: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        _c.creation_flags(0x0800_0000); // no console window
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    Claude,
+    Hermes,
+}
+
 pub struct Session {
+    pub kind: Kind,
     child: Child,
     stdin: ChildStdin,
+    /// Hermes only: what to open, the open chat, a message waiting for it, the next request id.
+    dir: PathBuf,
+    resume: Option<String>,
+    open: Option<String>,
+    waiting: Option<String>,
+    next: u64,
 }
 
 impl Session {
-    pub fn start(dir: &Path, env: &[(String, String)], resume: Option<&str>, unattended: bool, events: impl Fn(Ev) + Send + 'static) -> Result<Session, String> {
-        let mut c = Command::new(program());
-        c.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio"]);
-        if let Some(id) = resume {
-            c.args(["--resume", id]);
-        }
-        if unattended {
-            c.args(["--permission-mode", "auto"]);
-        }
+    pub fn start(kind: Kind, dir: &Path, env: &[(String, String)], resume: Option<&str>, unattended: bool, events: impl Fn(Ev) + Send + 'static) -> Result<Session, String> {
+        let (mut c, name) = match kind {
+            Kind::Claude => {
+                let mut c = Command::new(program());
+                c.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio"]);
+                if let Some(id) = resume {
+                    c.args(["--resume", id]);
+                }
+                if unattended {
+                    c.args(["--permission-mode", "auto"]);
+                }
+                (c, "Claude Code")
+            }
+            Kind::Hermes => (hermes::command(unattended), "Hermes"),
+        };
         c.current_dir(dir).envs(env.iter().cloned()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            c.creation_flags(0x0800_0000); // no console window
-        }
-        let mut child = c.spawn().map_err(|e| format!("Could not start Claude Code ({e}). Install it on the Agents tab."))?;
+        hide(&mut c);
+        let mut child = c.spawn().map_err(|e| format!("Could not start {name} ({e}). Install it on the Agents tab."))?;
         let (stdin, stdout, mut stderr) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
         let errors = std::thread::spawn(move || {
             let mut s = String::new();
@@ -127,13 +158,76 @@ impl Session {
         });
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                parse(&line).into_iter().for_each(&events);
+                let parsed = match kind {
+                    Kind::Claude => parse(&line),
+                    Kind::Hermes => hermes::parse(&line),
+                };
+                parsed.into_iter().for_each(&events);
             }
             events(Ev::Closed(errors.join().unwrap_or_default()));
         });
-        let mut s = Session { child, stdin };
-        s.send(&json!({"type": "control_request", "request_id": "init", "request": {"subtype": "initialize"}}));
+        let mut s = Session { kind, child, stdin, dir: dir.into(), resume: resume.map(str::to_string), open: None, waiting: None, next: 10 };
+        match kind {
+            Kind::Claude => s.send(&json!({"type": "control_request", "request_id": "init", "request": {"subtype": "initialize"}})),
+            Kind::Hermes => s.send(&hermes::hello()),
+        }
         Ok(s)
+    }
+
+    pub fn say(&mut self, text: &str) {
+        match (self.kind, self.open.clone()) {
+            (Kind::Claude, _) => self.send(&user(text)),
+            (Kind::Hermes, Some(id)) => {
+                let v = hermes::prompt(self.next, &id, text);
+                self.next += 1;
+                self.send(&v);
+            }
+            (Kind::Hermes, None) => self.waiting = Some(text.into()),
+        }
+    }
+
+    pub fn hello(&mut self) {
+        let v = hermes::open(&self.dir, self.resume.as_deref());
+        self.send(&v);
+    }
+
+    /// Hermes has the chat open: returns its id and sends anything waiting.
+    pub fn ready(&mut self, new: Option<String>) -> Option<String> {
+        self.open = new.or_else(|| self.resume.clone());
+        if let Some(text) = self.waiting.take() {
+            self.say(&text);
+        }
+        self.open.clone()
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    /// Answer a question with one of its choices, or dismiss it.
+    pub fn answer(&mut self, id: &str, input: &Value, choice: Option<&str>) {
+        let v = match self.kind {
+            Kind::Hermes => hermes::answer(id, choice),
+            Kind::Claude if choice == Some("allow") => allow(id, input),
+            Kind::Claude => deny(id, "The user said no."),
+        };
+        self.send(&v);
+    }
+
+    pub fn refuse(&mut self, id: &str) {
+        let v = match self.kind {
+            Kind::Claude => refuse(id),
+            Kind::Hermes => hermes::refuse(id),
+        };
+        self.send(&v);
+    }
+
+    pub fn stop(&mut self) {
+        match (self.kind, self.open.clone()) {
+            (Kind::Claude, _) => self.send(&interrupt()),
+            (Kind::Hermes, Some(id)) => self.send(&hermes::cancel(&id)),
+            (Kind::Hermes, None) => self.waiting = None,
+        }
     }
 
     pub fn send(&mut self, v: &Value) {

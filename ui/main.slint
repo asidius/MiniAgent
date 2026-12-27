@@ -14,18 +14,18 @@ export struct ModelRow { name: string, server: string }
 export struct AccountRow { agent: string, name: string, label: string, active: bool }
 
 global C {
-    out property <color> bg: #1b1214;
-    out property <color> side: #160f11;
-    out property <color> panel: #251a1c;
-    out property <color> raised: #332527;
-    out property <color> line: #f0e0da2b;
-    out property <color> text: #f0e0da;
-    out property <color> dim: #9d8985;
-    out property <color> accent: #f0e0da;
-    out property <color> brand: #f0e0da;
-    out property <color> ink: #1b1214;
-    out property <color> tint: #3a2b2d;
-    out property <color> warn: #e3bd7d;
+    out property <color> bg: #111111;
+    out property <color> side: #0b0b0b;
+    out property <color> panel: #1a1a1a;
+    out property <color> raised: #262626;
+    out property <color> line: #ffffff1f;
+    out property <color> text: #e4e4e4;
+    out property <color> dim: #8b8b8b;
+    out property <color> accent: #98c369;
+    out property <color> brand: #98c369;
+    out property <color> ink: #101010;
+    out property <color> tint: #222a1c;
+    out property <color> warn: #e0b866;
 }
 
 component T inherits Text { color: C.text; font-size: 13px; vertical-alignment: center; overflow: elide; }

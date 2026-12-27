@@ -167,7 +167,13 @@ mod win {
         let mut d = base(hwnd);
         d.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         d.uCallbackMessage = WM_TRAY;
-        d.hIcon = LoadImageW(res, 1 as *const u16, IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0) as HICON;
+        // Loaded once: this runs again every few seconds.
+        static ICON: AtomicIsize = AtomicIsize::new(0);
+        if ICON.load(Ordering::Relaxed) == 0 {
+            let h = LoadImageW(res, 1 as *const u16, IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+            ICON.store(h as isize, Ordering::Relaxed);
+        }
+        d.hIcon = ICON.load(Ordering::Relaxed) as HICON;
         put(&mut d.szTip, "MiniAgent");
         Shell_NotifyIconW(NIM_ADD, &d);
     }
@@ -202,6 +208,9 @@ mod win {
                 _ => {}
             },
             WM_SHOWME => emit(Event::Show),
+            // A replacement taskbar can start without asking for icons again. Adding one
+            // that is already there does nothing, so offer it every few seconds.
+            WM_TIMER => add_icon(hwnd),
             WM_HOTKEY => emit(match w {
                 1 => Event::Launch,
                 2 => Event::Show,
@@ -232,6 +241,7 @@ mod win {
             let hwnd = CreateWindowExW(0, class.as_ptr(), class.as_ptr(), 0, 0, 0, 0, 0, null_mut(), null_mut(), inst, null());
             HWND_TRAY.store(hwnd as isize, Ordering::Relaxed);
             add_icon(hwnd);
+            SetTimer(hwnd, 1, 5000, None);
             let mods = MOD_WIN | MOD_CONTROL | MOD_NOREPEAT;
             let mut failed = Vec::new();
             for (id, m, key, name) in [(1, mods | MOD_SHIFT, b'A' as u32, "Win+Ctrl+Shift+A"), (2, mods, b'X' as u32, "Win+Ctrl+X"), (3, mods, VK_OEM_3 as u32, "Win+Ctrl+`")] {

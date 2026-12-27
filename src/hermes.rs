@@ -149,6 +149,19 @@ pub fn history(dir: &Path) -> Result<Vec<(String, String)>, String> {
     out
 }
 
+pub fn delete(id: &str) -> Result<(), String> {
+    if id.starts_with('-') {
+        return Err("That chat has an unexpected name.".into());
+    }
+    let mut c = Command::new(program());
+    c.args(["sessions", "delete", id, "--yes"]).stdin(Stdio::null());
+    crate::chat::hide(&mut c);
+    match c.output() {
+        Ok(o) if o.status.success() => Ok(()),
+        _ => Err("Hermes could not delete that chat.".into()),
+    }
+}
+
 fn past(result: &Value) -> Vec<(String, String)> {
     result["sessions"].as_array().into_iter().flatten().filter_map(|s| {
         let id = s["sessionId"].as_str()?;

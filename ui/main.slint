@@ -221,6 +221,9 @@ export component Main inherits Window {
     callback new-chat();
     callback history();
     callback resume(string);
+    callback remove-chat(string);
+    // The chat whose delete was clicked once.
+    property <string> doomed;
     callback browse();
     callback to-terminal();
     callback check-update();
@@ -273,8 +276,23 @@ export component Main inherits Window {
                             height: 30px;
                             border-radius: 8px;
                             background: root.current == p.id ? C.tint : over.has-hover ? C.panel : transparent;
-                            T { x: 8px; width: parent.width - 16px; text: p.title; font-size: 12px; color: root.current == p.id ? C.accent : C.text; }
-                            over := TouchArea { mouse-cursor: pointer; clicked => { if (!root.busy) { root.resume(p.id); root.tab = 5; } } }
+                            T { x: 8px; width: parent.width - (root.doomed == p.id ? 70px : 36px); text: p.title; font-size: 12px; color: root.current == p.id ? C.accent : C.text; }
+                            over := TouchArea { mouse-cursor: pointer; clicked => { root.doomed = ""; if (!root.busy) { root.resume(p.id); root.tab = 5; } } }
+                            // Deleting takes two clicks.
+                            bin := TouchArea {
+                                x: parent.width - self.width;
+                                width: root.doomed == p.id ? 58px : 28px;
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    if (root.busy) { return; }
+                                    if (root.doomed == p.id) { root.doomed = ""; root.remove-chat(p.id); } else { root.doomed = p.id; }
+                                }
+                                if root.doomed == p.id: Rectangle {
+                                    x: 2px; y: 4px; width: parent.width - 6px; height: parent.height - 8px; border-radius: 6px; background: C.warn;
+                                    T { text: "Delete"; font-size: 11px; color: C.side; horizontal-alignment: center; }
+                                }
+                                if root.doomed != p.id && (over.has-hover || self.has-hover): Image { width: 13px; height: 13px; source: @image-url("../assets/icons/close.svg"); colorize: C.dim; }
+                            }
                         }
                     }
                 }

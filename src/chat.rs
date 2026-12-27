@@ -291,6 +291,19 @@ fn first_said(file: &Path) -> Option<String> {
         })
 }
 
+/// Remove a saved chat for good.
+pub fn delete(config: &Path, cwd: &Path, id: &str) -> Result<(), String> {
+    // The id names a file, so it must not wander elsewhere.
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err("That chat has an unexpected name.".into());
+    }
+    let dir = project_dir(config, cwd);
+    fs::remove_file(dir.join(format!("{id}.jsonl"))).map_err(|e| format!("Could not delete the chat ({e})."))?;
+    // Claude Code keeps extra files for some chats beside it.
+    let _ = fs::remove_dir_all(dir.join(id));
+    Ok(())
+}
+
 /// Past chats in this folder, newest first: (id, title).
 pub fn history(config: &Path, cwd: &Path) -> Vec<(String, String)> {
     let Ok(rd) = fs::read_dir(project_dir(config, cwd)) else { return vec![] };
@@ -318,6 +331,19 @@ mod tests {
         assert!(matches!(&parse(r#"{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"Write","input":{"file_path":"a"}}}"#)[..], [Ev::Ask { what, .. }] if what == "Write: a"));
         assert_eq!(parse(r#"{"type":"result","is_error":false,"result":"ok"}"#), [Ev::Done(None)]);
         assert!(parse("not json").is_empty());
+    }
+
+    #[test]
+    fn deletes_only_the_named_chat() {
+        let base = std::env::temp_dir().join(format!("mini-del-{}", std::process::id()));
+        let dir = project_dir(&base, Path::new("w"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.jsonl"), "").unwrap();
+        fs::write(dir.join("b.jsonl"), "").unwrap();
+        assert!(delete(&base, Path::new("w"), "../b").is_err());
+        delete(&base, Path::new("w"), "a").unwrap();
+        assert!(!dir.join("a.jsonl").exists() && dir.join("b.jsonl").exists());
+        let _ = fs::remove_dir_all(base);
     }
 
     #[test]

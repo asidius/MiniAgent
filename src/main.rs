@@ -33,6 +33,7 @@ enum Done {
     /// From the chat numbered so.
     Chat(u64, chat::Ev),
     Folder(String),
+    Deleted(Result<(), String>),
     Past(u64, Result<Vec<(String, String)>, String>),
 }
 
@@ -514,6 +515,23 @@ fn main() {
     on!(on_history, |ui, s| {
         refresh_past(&ui, &s, &past);
     });
+    let gone = tx.clone();
+    on!(on_remove_chat, |ui, s, id| {
+        // The open chat is closed first so nothing writes to it again.
+        if s.talk.id.as_deref() == Some(id.as_str()) {
+            s.talk.reset();
+            idle(&ui);
+        }
+        if backend(&s.cfg) == chat::Kind::Hermes {
+            let tx = gone.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(Done::Deleted(hermes::delete(&id)));
+            });
+        } else {
+            let dir = s.cfg.account_dir("claude", &s.cfg.active.get("claude").cloned().unwrap_or_default()).unwrap_or_default();
+            let _ = gone.send(Done::Deleted(chat::delete(&dir, &s.cfg.work_dir(), &id)));
+        }
+    });
     let load = tx.clone();
     on!(on_resume, |ui, s, id| {
         if backend(&s.cfg) == chat::Kind::Hermes {
@@ -778,6 +796,13 @@ fn main() {
                         if n == s.talk.number {
                             heard(&ui, &mut s.talk, e);
                         }
+                    }
+                    Done::Deleted(result) => {
+                        let s = state.borrow();
+                        if let Err(e) = result {
+                            say(&ui, MOOD_SAD, e);
+                        }
+                        refresh_past(&ui, &s, &past);
                     }
                     Done::Past(n, result) => {
                         // A missing Hermes shows up when a message is sent.

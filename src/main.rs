@@ -4,6 +4,7 @@ mod config;
 mod crash;
 mod local;
 mod sys;
+mod update;
 mod usage;
 
 use config::{Account, Config};
@@ -23,6 +24,9 @@ enum Done {
     Models(Vec<local::Model>),
     Crash(crash::Crash),
     Event(sys::Event),
+    /// The result, and whether the user asked for it.
+    Update(Result<Option<update::Release>, String>, bool),
+    UpdateFailed(String),
 }
 
 #[derive(Default)]
@@ -30,6 +34,7 @@ struct State {
     cfg: Config,
     models: Vec<local::Model>,
     crash: Option<crash::Crash>,
+    release: Option<update::Release>,
     warned: std::collections::HashSet<String>,
 }
 
@@ -153,6 +158,7 @@ fn main() {
         ui.set_unattended(s.cfg.unattended);
         ui.set_crash_watch(s.cfg.crash_watch);
         ui.set_autostart(sys::autostart());
+        ui.set_version(update::VERSION.into());
         ui.set_work_dir(s.cfg.work_dir.clone().into());
         ui.set_custom_url(s.cfg.custom_url.clone().into());
         ui.set_linkable(list(local::LINKABLE.iter().map(|&s| s.into()).collect()));
@@ -204,6 +210,13 @@ fn main() {
     let events_tx = tx.clone();
     sys::events(move |e| {
         let _ = events_tx.send(Done::Event(e));
+    });
+
+    // Look for a new version at start and every 6 hours.
+    let auto_tx = tx.clone();
+    std::thread::spawn(move || loop {
+        let _ = auto_tx.send(Done::Update(update::check(), false));
+        std::thread::sleep(Duration::from_secs(6 * 3600));
     });
 
     let weak = ui.as_weak();
@@ -331,7 +344,7 @@ fn main() {
             "lmstudio" => report(&ui, winget("ElementLabs.LMStudio", "")),
             "claude-app" => report(&ui, winget("Anthropic.Claude", "")),
             "chatgpt-app" => report(&ui, winget("9NT1R1C2HH7J", " --source msstore")),
-            _ => sys::open("https://github.com/asidius/MiniAgent/releases"),
+            _ => {}
         }
     });
     on!(on_diagnose, |ui, s| {
@@ -348,6 +361,27 @@ fn main() {
         ui.set_has_crash(false);
         say(&ui, MOOD_OK, "Muted.");
     });
+    {
+        let tx = tx.clone();
+        ui.on_check_update(move || {
+            let tx = tx.clone();
+            std::thread::spawn(move || tx.send(Done::Update(update::check(), true)));
+        });
+    }
+    {
+        let tx = tx.clone();
+        on!(on_update, |ui, s| {
+            let Some(r) = s.release.clone() else { return };
+            ui.set_updating(true);
+            say(&ui, MOOD_MAGIC, "Downloading the update...");
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = update::install(&r) {
+                    let _ = tx.send(Done::UpdateFailed(e));
+                }
+            });
+        });
+    }
     {
         let refresh = refresh.clone();
         ui.on_refresh(refresh);
@@ -388,6 +422,26 @@ fn main() {
                             ui.set_has_crash(true);
                             s.crash = Some(c);
                         }
+                    }
+                    Done::Update(result, asked) => match result {
+                        Ok(Some(r)) => {
+                            let mut s = state.borrow_mut();
+                            if s.release.as_ref() != Some(&r) {
+                                sys::notify("Update available", &format!("MiniAgent {} is out.", r.version));
+                            }
+                            ui.set_new_version(r.version.clone().into());
+                            s.release = Some(r);
+                            if asked {
+                                ui.set_tab(0);
+                            }
+                        }
+                        Ok(None) if asked => say(&ui, MOOD_OK, "You're up to date."),
+                        Err(e) if asked => say(&ui, MOOD_SAD, format!("Update check failed: {e}")),
+                        _ => {}
+                    },
+                    Done::UpdateFailed(e) => {
+                        ui.set_updating(false);
+                        say(&ui, MOOD_SAD, format!("Update failed: {e}"));
                     }
                     Done::Event(sys::Event::Show) => {
                         show(&ui);

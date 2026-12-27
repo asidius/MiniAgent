@@ -91,6 +91,11 @@ export component Main inherits Window {
     in-out property <bool> crash-watch;
     in-out property <bool> autostart;
     in property <bool> has-crash;
+    in property <string> version;
+    in property <string> new-version;
+    in property <bool> updating;
+    callback check-update();
+    callback update();
 
     callback launch(string);
     callback console();
@@ -163,6 +168,17 @@ export component Main inherits Window {
                     Btn { text: "Make app"; clicked => { root.make("app"); } }
                     Btn { text: "Make game"; clicked => { root.make("game"); } }
                     Rectangle { }
+                }
+                if root.new-version != "": Card {
+                    height: 44px;
+                    selected: true;
+                    HorizontalLayout {
+                        padding: 7px;
+                        padding-left: 12px;
+                        spacing: 8px;
+                        T { text: "Version " + root.new-version + " is out."; horizontal-stretch: 1; }
+                        Btn { text: root.updating ? "Updating..." : "Update now"; primary: true; enabled: !root.updating; clicked => { root.update(); } }
+                    }
                 }
                 if root.has-crash: Card {
                     height: 44px;
@@ -313,9 +329,10 @@ export component Main inherits Window {
                     spacing: 8px;
                     Btn { text: "Claude desktop"; clicked => { root.get("claude-app"); } }
                     Btn { text: "ChatGPT desktop"; clicked => { root.get("chatgpt-app"); } }
-                    Btn { text: "Updates"; clicked => { root.get("updates"); } }
+                    Btn { text: "Check for updates"; clicked => { root.check-update(); } }
                     Rectangle { }
                 }
+                Dim { text: "Version " + root.version; }
                 Dim { text: "Win+Ctrl+Shift+A launch   Win+Ctrl+X open   Win+Ctrl+` console"; }
             }
         }

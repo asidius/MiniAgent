@@ -9,6 +9,8 @@ Get `MiniAgent-Setup.exe` from [Releases](../../releases). It is unsigned, so Sm
 
 Needs Windows 10 or 11. Windows Terminal recommended. Node.js is installed for you on the first agent install.
 
+Updates: MiniAgent checks for a new release and installs it when you click **Update now**.
+
 ## Features
 | Omarchy | MiniAgent |
 |---|---|

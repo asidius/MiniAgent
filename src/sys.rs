@@ -167,7 +167,7 @@ mod win {
         let mut d = base(hwnd);
         d.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         d.uCallbackMessage = WM_TRAY;
-        // Loaded once: this runs again every few seconds.
+        // Loaded once: this can run again.
         static ICON: AtomicIsize = AtomicIsize::new(0);
         if ICON.load(Ordering::Relaxed) == 0 {
             let h = LoadImageW(res, 1 as *const u16, IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
@@ -208,9 +208,15 @@ mod win {
                 _ => {}
             },
             WM_SHOWME => emit(Event::Show),
-            // A replacement taskbar can start without asking for icons again. Adding one
-            // that is already there does nothing, so offer it every few seconds.
-            WM_TIMER => add_icon(hwnd),
+            // A replacement taskbar can start without asking for icons again, so
+            // offer ours whenever a different window takes that role.
+            WM_TIMER => {
+                static BAR: AtomicIsize = AtomicIsize::new(0);
+                let bar = FindWindowW(wide("Shell_TrayWnd").as_ptr(), null()) as isize;
+                if bar != 0 && BAR.swap(bar, Ordering::Relaxed) != bar {
+                    add_icon(hwnd);
+                }
+            }
             WM_HOTKEY => emit(match w {
                 1 => Event::Launch,
                 2 => Event::Show,

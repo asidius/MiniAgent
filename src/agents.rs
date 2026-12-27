@@ -53,6 +53,9 @@ pub fn installed(cmd: &str) -> bool {
     if let Some(a) = std::env::var_os("APPDATA") {
         dirs.push(std::path::Path::new(&a).join("npm"));
     }
+    if let Some(h) = std::env::var_os("USERPROFILE") {
+        dirs.push(std::path::Path::new(&h).join(".local/bin"));
+    }
     let exts: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".ps1", ".bat"] } else { &[""] };
     dirs.iter().any(|d| exts.iter().any(|e| d.join(format!("{cmd}{e}")).is_file()))
 }
@@ -95,9 +98,12 @@ pub fn ps_quote(s: &str) -> String {
     literal(&s.replace('"', "'"))
 }
 
+/// Rebuild PATH in the new terminal. It inherits MiniAgent's, which is stale after an install.
+pub const PATH_FIX: &str = r#"$env:Path = (@([Environment]::GetEnvironmentVariable('Path','Machine'), [Environment]::GetEnvironmentVariable('Path','User'), $env:Path, \"$env:APPDATA\npm\", \"$env:USERPROFILE\.local\bin\") -join ';')"#;
+
 /// The PowerShell script that runs an agent.
 pub fn script(env: &[(String, String)], cmd: &str, args: &[String]) -> String {
-    let mut s = String::new();
+    let mut s = format!("{PATH_FIX}\n");
     for (k, v) in env {
         s += &format!("$env:{k}={}\n", literal(v));
     }
@@ -128,7 +134,7 @@ mod tests {
     #[test]
     fn env_keeps_json_quotes() {
         let s = script(&[("X".into(), "{\"a\":1}".into())], "claude", &[]);
-        assert_eq!(s, "$env:X='{\"a\":1}'\n& 'claude'");
+        assert_eq!(s, format!("{PATH_FIX}\n$env:X='{{\"a\":1}}'\n& 'claude'"));
     }
 
     #[test]

@@ -105,7 +105,9 @@ fn run(s: &State, id: &str, prompt: &str, model: Option<&local::Model>, console:
 
 fn install_script(a: &agents::Agent) -> String {
     format!(
-        "if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {{ winget install -e --id OpenJS.NodeJS.LTS\n$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User') }}\nnpm install -g {}\n",
+        "{}\nif (-not (Get-Command npm -ErrorAction SilentlyContinue)) {{ winget install -e --id OpenJS.NodeJS.LTS\n{} }}\nnpm install -g {}\n",
+        agents::PATH_FIX,
+        agents::PATH_FIX,
         agents::ps_quote(a.npm)
     )
 }

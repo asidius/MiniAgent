@@ -427,7 +427,6 @@ export component Main inherits Window {
             Rectangle {
             y: 30px; height: parent.height - 30px;
 
-            Cross { x: 3px; y: 0; }
             Cross { x: parent.width - 14px; y: parent.height - 12px; }
             Cross { x: 3px; y: parent.height - 12px; }
 
@@ -446,25 +445,35 @@ export component Main inherits Window {
                 padding: 14px;
                 padding-top: 4px;
                 spacing: 10px;
+                // Who, where, and the way out to a terminal: three framed boxes in a row.
                 HorizontalLayout {
-                    spacing: 10px;
+                    spacing: 8px;
+                    height: 34px;
                     Rectangle {
-                        width: 164px; height: 34px; border-radius: 3px; background: C.side;
+                        width: 188px; height: 34px;
+                        border-width: 1px; border-color: C.line; border-radius: 3px;
                         for name[i] in ["Claude", "Hermes"]: Rectangle {
-                            x: 3px + i * 79px; y: 3px; width: 79px; height: 28px; border-radius: 3px;
-                            background: (i == 1) == root.hermes ? C.raised : transparent;
-                            T { text: name; horizontal-alignment: center; color: (i == 1) == root.hermes ? C.accent : C.dim; font-weight: 700; font-size: 12px; }
-                            TouchArea { mouse-cursor: pointer; clicked => { root.switch(i == 1); } }
+                            x: 3px + i * 91px; y: 3px; width: 91px; height: 28px; border-radius: 2px;
+                            background: (i == 1) == root.hermes ? C.text : seg.has-hover ? C.raised : transparent;
+                            T { width: parent.width; height: parent.height; text: ((i == 1) == root.hermes ? "// " : "") + name; horizontal-alignment: center; color: (i == 1) == root.hermes ? C.ink : C.dim; font-weight: 700; font-size: 12px; }
+                            seg := TouchArea { mouse-cursor: pointer; clicked => { root.switch(i == 1); } }
                         }
                     }
                     Rectangle {
-                        horizontal-stretch: 1; height: 34px; border-radius: 3px;
-                        background: where.has-hover && !root.busy ? C.panel : transparent;
-                        Image { x: 8px; y: 9px; width: 16px; height: 16px; source: @image-url("../assets/icons/folder.svg"); colorize: C.dim; }
-                        Dim { x: 30px; width: parent.width - 36px; text: root.folder; }
+                        horizontal-stretch: 1; height: 34px;
+                        border-width: 1px; border-color: C.line; border-radius: 3px;
+                        background: where.has-hover && !root.busy ? C.raised : transparent;
+                        Text { x: 12px; height: parent.height; text: "FOLDER"; color: C.dim; font-size: 9px; letter-spacing: 2px; vertical-alignment: center; }
+                        Rectangle { x: 76px; y: 8px; width: 1px; height: parent.height - 16px; background: C.line; }
+                        T { x: 88px; width: parent.width - 120px; height: parent.height; text: root.folder; font-size: 11px; }
+                        Image { x: parent.width - 26px; y: 10px; width: 14px; height: 14px; source: @image-url("../assets/icons/folder.svg"); colorize: C.dim; }
                         where := TouchArea { mouse-cursor: pointer; clicked => { if (!root.busy) { root.browse(); } } }
                     }
-                    IconBtn { icon: @image-url("../assets/icons/terminal.svg"); clicked => { root.to-terminal(); } }
+                    Rectangle {
+                        width: 34px; height: 34px;
+                        border-width: 1px; border-color: C.line; border-radius: 3px;
+                        IconBtn { icon: @image-url("../assets/icons/terminal.svg"); clicked => { root.to-terminal(); } }
+                    }
                 }
 
                 if root.empty: Rectangle {

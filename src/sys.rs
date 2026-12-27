@@ -28,6 +28,38 @@ pub fn quiet(program: &str, args: &[&str]) -> Option<String> {
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
+/// The clock on the front page: "14:05" and "S U N D A Y  ·  27 DECEMBER".
+pub fn now() -> (String, String) {
+    let (hour, minute, weekday, day, month) = local_time();
+    const DAYS: [&str; 7] = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"];
+    const MONTHS: [&str; 12] = ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"];
+    let date = format!("{}  ·  {day} {}", DAYS[weekday % 7], MONTHS[(month + 11) % 12]);
+    (format!("{hour:02}:{minute:02}"), date)
+}
+
+#[cfg(windows)]
+fn local_time() -> (u16, u16, usize, u16, usize) {
+    let mut t = unsafe { std::mem::zeroed() };
+    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
+    (t.wHour, t.wMinute, t.wDayOfWeek as usize, t.wDay, t.wMonth as usize)
+}
+
+/// Elsewhere only for development, so UTC will do.
+#[cfg(not(windows))]
+fn local_time() -> (u16, u16, usize, u16, usize) {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let days = secs / 86400;
+    // Days since 1970 to a calendar date (Howard Hinnant's method).
+    let z = days + 719468;
+    let doe = z % 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    ((secs / 3600 % 24) as u16, (secs / 60 % 60) as u16, ((days + 4) % 7) as usize, day as u16, month as usize)
+}
+
 pub fn pick_folder() -> Option<String> {
     let script = "Add-Type -AssemblyName System.Windows.Forms; [Console]::OutputEncoding = [Text.Encoding]::UTF8; $d = New-Object Windows.Forms.FolderBrowserDialog; if ($d.ShowDialog() -eq 'OK') { $d.SelectedPath }";
     let p = quiet("powershell", &["-NoProfile", "-STA", "-Command", script])?.trim().to_string();

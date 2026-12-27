@@ -42,3 +42,7 @@ Unlike Omarchy, agents **ask before acting** by default. Turn on *Unattended mod
 
 ## Build
 `cargo test`, then `cargo build --release --target x86_64-pc-windows-gnu`.
+
+## Fonts
+
+JetBrains Mono, Playfair Display and a subset of Noto Serif CJK, all under the SIL Open Font License.

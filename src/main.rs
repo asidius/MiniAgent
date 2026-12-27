@@ -20,6 +20,7 @@ const MOOD_OK: i32 = 0;
 const MOOD_WORRIED: i32 = 1;
 const MOOD_SAD: i32 = 2;
 const MOOD_MAGIC: i32 = 3;
+const MOOD_HAPPY: i32 = 4;
 
 /// Results from the background thread.
 enum Done {
@@ -227,7 +228,7 @@ fn heard(ui: &Main, t: &mut Talk, e: chat::Ev) {
                     t.push(3, e);
                     say(ui, MOOD_SAD, "That didn't work.");
                 }
-                None => say(ui, MOOD_OK, "Done!"),
+                None => say(ui, MOOD_HAPPY, "Done!"),
             }
         }
         chat::Ev::Closed(why) => {
@@ -863,6 +864,11 @@ fn main() {
                         let _ = slint::quit_event_loop();
                     }
                 }
+            }
+            let (time, date) = sys::now();
+            if ui.get_time() != time.as_str() {
+                ui.set_time(time.into());
+                ui.set_date(date.into());
             }
             // A new chat, agent, folder or finished reply changes the list.
             let s = state.borrow();

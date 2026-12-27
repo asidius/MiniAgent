@@ -904,6 +904,17 @@ fn main() {
             ui.window().set_maximized(!ui.window().is_maximized());
         } else {
             sys::drag();
+            // Windows keeps the mouse while it moves the window, so the release never
+            // arrives and every later click would still belong to the title bar.
+            let weak = ui.as_weak();
+            slint::Timer::single_shot(Duration::ZERO, move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.window().dispatch_event(slint::platform::WindowEvent::PointerReleased {
+                        position: slint::LogicalPosition::new(0.0, 0.0),
+                        button: slint::platform::PointerEventButton::Left,
+                    });
+                }
+            });
         }
     });
     let weak = ui.as_weak();

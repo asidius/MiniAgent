@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod agents;
+mod chat;
 mod config;
 mod crash;
 mod local;
@@ -8,7 +9,7 @@ mod update;
 mod usage;
 
 use config::{Account, Config};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::{cell::RefCell, rc::Rc, sync::mpsc, time::Duration};
 
 slint::include_modules!();
@@ -27,6 +28,9 @@ enum Done {
     /// The result, and whether the user asked for it.
     Update(Result<Option<update::Release>, String>, bool),
     UpdateFailed(String),
+    /// From the chat numbered so.
+    Chat(u64, chat::Ev),
+    Folder(String),
 }
 
 #[derive(Default)]
@@ -36,6 +40,137 @@ struct State {
     crash: Option<crash::Crash>,
     release: Option<update::Release>,
     warned: std::collections::HashSet<String>,
+    talk: Talk,
+}
+
+#[derive(Default)]
+struct Talk {
+    session: Option<chat::Session>,
+    /// Which session events belong to; older ones are ignored.
+    number: u64,
+    /// Claude Code's id, to carry the chat on.
+    id: Option<String>,
+    account: Vec<(String, String)>,
+    rows: Rc<VecModel<ChatRow>>,
+    ask: Option<(String, serde_json::Value)>,
+}
+
+impl Talk {
+    fn push(&self, kind: i32, text: impl Into<SharedString>) {
+        self.rows.push(ChatRow { kind, text: text.into() });
+    }
+
+    fn append(&self, more: &str) {
+        let n = self.rows.row_count();
+        match self.rows.row_data(n.wrapping_sub(1)) {
+            Some(mut r) if r.kind == 1 => {
+                r.text = format!("{}{more}", r.text).into();
+                self.rows.set_row_data(n - 1, r);
+            }
+            _ => self.push(1, more),
+        }
+    }
+
+    /// Stop the program but keep the conversation on screen.
+    fn end(&mut self) {
+        self.session = None;
+        self.ask = None;
+        self.number += 1;
+    }
+
+    fn reset(&mut self) {
+        self.end();
+        self.id = None;
+        self.rows.set_vec(vec![]);
+    }
+}
+
+fn idle(ui: &Main) {
+    ui.set_busy(false);
+    ui.set_asking("".into());
+}
+
+fn send(ui: &Main, s: &mut State, tx: &mpsc::Sender<Done>, text: &str) {
+    let text = text.trim();
+    if text.is_empty() || ui.get_busy() {
+        return;
+    }
+    ui.set_tab(5);
+    ui.set_show_past(false);
+    let account = s.cfg.env_for("claude");
+    if account != s.talk.account {
+        s.talk.reset();
+        s.talk.account = account.clone();
+    }
+    if s.talk.session.is_none() {
+        let extra: Vec<_> = s.cfg.all_accounts().into_iter().filter(|a| a.1 != "Main").map(|a| a.2).collect();
+        let _ = config::sync(&config::home(), &extra);
+        let (tx, n) = (tx.clone(), s.talk.number);
+        let started = chat::Session::start(&s.cfg.work_dir(), &account, s.talk.id.as_deref(), s.cfg.unattended, move |e| {
+            let _ = tx.send(Done::Chat(n, e));
+        });
+        match started {
+            Ok(x) => s.talk.session = Some(x),
+            Err(e) => {
+                s.talk.push(3, e.as_str());
+                return say(ui, MOOD_SAD, "I couldn't start Claude.");
+            }
+        }
+    }
+    if let Some(x) = &mut s.talk.session {
+        x.send(&chat::user(text));
+    }
+    s.talk.push(0, text);
+    ui.set_draft("".into());
+    ui.set_busy(true);
+    say(ui, MOOD_MAGIC, "On it...");
+}
+
+fn heard(ui: &Main, t: &mut Talk, e: chat::Ev) {
+    match e {
+        chat::Ev::Session(id) => t.id = Some(id),
+        chat::Ev::Start => t.push(1, ""),
+        chat::Ev::Delta(d) => t.append(&d),
+        chat::Ev::Tool(w) => t.push(2, w),
+        chat::Ev::Ask { id, tool, what, input } => {
+            // Its multiple-choice box has no screen here yet.
+            if tool == "AskUserQuestion" {
+                if let Some(x) = &mut t.session {
+                    x.send(&chat::deny(&id, "Ask the question in plain text instead."));
+                }
+                return;
+            }
+            // Show all of what is being approved.
+            let detail = input["command"].as_str().map(|c| format!("{tool}: {c}")).unwrap_or(what);
+            t.ask = Some((id, input));
+            ui.set_asking(detail.into());
+            say(ui, MOOD_WORRIED, "Can I do this?");
+        }
+        chat::Ev::Unsupported(id) => {
+            if let Some(x) = &mut t.session {
+                x.send(&chat::refuse(&id));
+            }
+        }
+        chat::Ev::Done(error) => {
+            idle(ui);
+            match error {
+                Some(e) => {
+                    t.push(3, e);
+                    say(ui, MOOD_SAD, "That didn't work.");
+                }
+                None => say(ui, MOOD_OK, "Done!"),
+            }
+        }
+        chat::Ev::Closed(why) => {
+            t.session = None;
+            if ui.get_busy() {
+                idle(ui);
+                let why = if why.is_empty() { "Claude Code closed unexpectedly.".to_string() } else { why };
+                t.push(3, why);
+                say(ui, MOOD_SAD, "I lost Claude.");
+            }
+        }
+    }
 }
 
 fn list<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
@@ -151,6 +286,7 @@ fn main() {
         return;
     }
     let ui = Main::new().expect("window");
+    ui.set_tab(5);
     let state = Rc::new(RefCell::new(State { cfg: Config::load(), ..Default::default() }));
     sys::terminal_profile();
     {
@@ -162,6 +298,8 @@ fn main() {
         ui.set_work_dir(s.cfg.work_dir.clone().into());
         ui.set_custom_url(s.cfg.custom_url.clone().into());
         ui.set_linkable(list(local::LINKABLE.iter().map(|&s| s.into()).collect()));
+        ui.set_chat(ModelRc::from(s.talk.rows.clone()));
+        ui.set_folder(s.cfg.work_dir().to_string_lossy().into_owned().into());
         redraw(&ui, &s);
     }
 
@@ -237,9 +375,88 @@ fn main() {
         report(&ui, r);
     });
     on!(on_console, |ui, s| { report(&ui, run_default(&s, "", true)); });
-    on!(on_ask, |ui, s, p| {
-        report(&ui, run_default(&s, &p, false));
-        ui.set_prompt("".into());
+    {
+        let tx = tx.clone();
+        on!(on_ask, |ui, s, p| {
+            // Claude answers here; other agents still open a terminal.
+            if s.cfg.default_agent == "claude" || s.cfg.default_agent.is_empty() {
+                send(&ui, &mut s, &tx, &p);
+            } else {
+                report(&ui, run_default(&s, &p, false));
+            }
+            ui.set_prompt("".into());
+        });
+    }
+    {
+        let tx = tx.clone();
+        on!(on_send, |ui, s, p| { send(&ui, &mut s, &tx, &p); });
+    }
+    on!(on_stop, |ui, s| {
+        if let Some((id, _)) = s.talk.ask.take() {
+            if let Some(x) = &mut s.talk.session {
+                x.send(&chat::deny(&id, "Stopped by the user."));
+            }
+        }
+        if let Some(x) = &mut s.talk.session {
+            x.send(&chat::interrupt());
+        }
+        ui.set_asking("".into());
+    });
+    on!(on_allow, |ui, s, yes| {
+        if let Some((id, input)) = s.talk.ask.take() {
+            let reply = if yes { chat::allow(&id, &input) } else { chat::deny(&id, "The user said no.") };
+            if let Some(x) = &mut s.talk.session {
+                x.send(&reply);
+            }
+        }
+        ui.set_asking("".into());
+        say(&ui, MOOD_MAGIC, "On it...");
+    });
+    on!(on_new_chat, |ui, s| {
+        s.talk.reset();
+        idle(&ui);
+        ui.set_show_past(false);
+        say(&ui, MOOD_OK, "Fresh start!");
+    });
+    on!(on_history, |ui, s| {
+        let dir = s.cfg.account_dir("claude", &s.cfg.active.get("claude").cloned().unwrap_or_default()).unwrap_or_default();
+        ui.set_past(list(chat::history(&dir, &s.cfg.work_dir()).into_iter().map(|(id, title)| PastRow { id: id.into(), title: title.into() }).collect()));
+        ui.set_show_past(true);
+    });
+    on!(on_resume, |ui, s, id| {
+        let dir = s.cfg.account_dir("claude", &s.cfg.active.get("claude").cloned().unwrap_or_default()).unwrap_or_default();
+        s.talk.reset();
+        s.talk.account = s.cfg.env_for("claude");
+        for (kind, text) in chat::transcript(&chat::project_dir(&dir, &s.cfg.work_dir()).join(format!("{id}.jsonl"))) {
+            s.talk.push(kind, text);
+        }
+        s.talk.id = Some(id.into());
+        ui.set_show_past(false);
+    });
+    {
+        let tx = tx.clone();
+        ui.on_browse(move || {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                if let Some(p) = sys::pick_folder() {
+                    let _ = tx.send(Done::Folder(p));
+                }
+            });
+        });
+    }
+    on!(on_to_terminal, |ui, s| {
+        let mut args = Vec::new();
+        if let Some(id) = &s.talk.id {
+            args = vec!["--resume".to_string(), id.clone()];
+        }
+        let script = agents::script(&s.cfg.env_for("claude"), "claude", &args);
+        // Two programs must not write one chat at once.
+        let r = sys::terminal(&script, &s.cfg.work_dir(), false);
+        if r.is_ok() {
+            s.talk.end();
+            idle(&ui);
+        }
+        report(&ui, r.map(|_| "Carrying on in the terminal.".into()));
     });
     on!(on_make, |ui, s, kind| {
         let p = match kind.as_str() {
@@ -317,12 +534,18 @@ fn main() {
     on!(on_settings_changed, |ui, s| {
         s.cfg.unattended = ui.get_unattended();
         s.cfg.crash_watch = ui.get_crash_watch();
+        let before = s.cfg.work_dir();
         s.cfg.work_dir = ui.get_work_dir().into();
         s.cfg.custom_url = ui.get_custom_url().into();
         if ui.get_autostart() != sys::autostart() {
             sys::set_autostart(ui.get_autostart());
         }
         s.cfg.save();
+        if s.cfg.work_dir() != before {
+            s.talk.reset();
+            idle(&ui);
+            ui.set_folder(s.cfg.work_dir().to_string_lossy().into_owned().into());
+        }
     });
     on!(on_edit_instructions, |ui, s| {
         let _ = &s;
@@ -392,7 +615,7 @@ fn main() {
     let timer = slint::Timer::default();
     {
         let (weak, state) = (weak.clone(), state.clone());
-        timer.start(slint::TimerMode::Repeated, Duration::from_millis(200), move || {
+        timer.start(slint::TimerMode::Repeated, Duration::from_millis(60), move || {
             let Some(ui) = weak.upgrade() else { return };
             while let Ok(done) = rx.try_recv() {
                 match done {
@@ -442,6 +665,22 @@ fn main() {
                     Done::UpdateFailed(e) => {
                         ui.set_updating(false);
                         say(&ui, MOOD_SAD, format!("Update failed: {e}"));
+                    }
+                    Done::Chat(n, e) => {
+                        let mut s = state.borrow_mut();
+                        if n == s.talk.number {
+                            heard(&ui, &mut s.talk, e);
+                        }
+                    }
+                    Done::Folder(p) => {
+                        let mut s = state.borrow_mut();
+                        s.cfg.work_dir = p;
+                        s.cfg.save();
+                        s.talk.reset();
+                        idle(&ui);
+                        ui.set_work_dir(s.cfg.work_dir.clone().into());
+                        ui.set_folder(s.cfg.work_dir().to_string_lossy().into_owned().into());
+                        ui.set_show_past(false);
                     }
                     Done::Event(sys::Event::Show) => {
                         show(&ui);

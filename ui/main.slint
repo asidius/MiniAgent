@@ -2,6 +2,8 @@ import { LineEdit, ScrollView } from "std-widgets.slint";
 import "../assets/JetBrainsMono-Regular.ttf";
 import "../assets/JetBrainsMono-Bold.ttf";
 
+export struct ChatRow { kind: int, text: string }
+export struct PastRow { id: string, title: string }
 export struct AgentRow { id: string, name: string, installed: bool, is-default: bool, can-install: bool }
 export struct MeterRow { title: string, detail: string, used: float }
 export struct ModelRow { name: string, server: string }
@@ -64,6 +66,44 @@ component Toggle inherits HorizontalLayout {
     }
 }
 
+// kind: 0 you, 1 Mini, 2 a tool, 3 a problem
+component Bubble inherits HorizontalLayout {
+    in property <ChatRow> entry;
+    spacing: 8px;
+    alignment: entry.kind == 0 ? end : start;
+    if entry.kind == 1: VerticalLayout {
+        alignment: start;
+        Image { width: 28px; height: 28px; source: @image-url("../assets/icon.png"); }
+    }
+    if entry.kind == 2: Rectangle { width: 36px; }
+    Rectangle {
+        horizontal-stretch: entry.kind == 1 || entry.kind == 3 ? 1 : 0;
+        width: entry.kind == 0 ? min(420px, measure.preferred-width + 26px) : root.width - 44px;
+        background: entry.kind == 0 ? C.tint : entry.kind == 2 ? transparent : C.panel;
+        border-radius: 10px;
+        border-width: entry.kind == 2 ? 0 : 1px;
+        border-color: entry.kind == 0 ? C.accent.with-alpha(0.4) : entry.kind == 3 ? C.warn : C.line;
+        measure := Text { text: root.entry.text; font-size: 13px; visible: false; width: 0; height: 0; }
+        VerticalLayout {
+            padding: root.entry.kind == 2 ? 0px : 10px;
+            padding-left: root.entry.kind == 2 ? 0px : 12px;
+            if root.entry.kind != 2: TextInput {
+                text: root.entry.text;
+                read-only: true;
+                single-line: false;
+                wrap: word-wrap;
+                min-width: 0px;
+                preferred-width: 0px;
+                color: C.text;
+                font-size: 13px;
+                selection-background-color: C.accent;
+                selection-foreground-color: C.bg;
+            }
+            if root.entry.kind == 2: Dim { text: root.entry.text; }
+        }
+    }
+}
+
 export component Main inherits Window {
     title: "MiniAgent";
     icon: @image-url("../assets/icon.png");
@@ -94,6 +134,21 @@ export component Main inherits Window {
     in property <string> version;
     in property <string> new-version;
     in property <bool> updating;
+    in property <[ChatRow]> chat;
+    in property <[PastRow]> past;
+    in-out property <string> draft;
+    in-out property <bool> show-past;
+    in property <bool> busy;
+    in property <string> asking;
+    in property <string> folder;
+    callback send(string);
+    callback stop();
+    callback allow(bool);
+    callback new-chat();
+    callback history();
+    callback resume(string);
+    callback browse();
+    callback to-terminal();
     callback check-update();
     callback update();
 
@@ -137,12 +192,12 @@ export component Main inherits Window {
                     height: 64px;
                     T { x: 8px; width: parent.width - 16px; text: root.speech; wrap: word-wrap; font-size: 11px; horizontal-alignment: center; }
                 }
-                for name[i] in ["Home", "Agents", "Local models", "Accounts", "Settings"]: Rectangle {
+                for item in [{ name: "Chat", id: 5 }, { name: "Home", id: 0 }, { name: "Agents", id: 1 }, { name: "Local models", id: 2 }, { name: "Accounts", id: 3 }, { name: "Settings", id: 4 }]: Rectangle {
                     height: 32px;
                     border-radius: 6px;
-                    background: root.tab == i ? C.tint : hit.has-hover ? C.line : transparent;
-                    T { x: 12px; text: name; color: root.tab == i ? C.accent : C.text; }
-                    hit := TouchArea { mouse-cursor: pointer; clicked => { root.tab = i; } }
+                    background: root.tab == item.id ? C.tint : hit.has-hover ? C.line : transparent;
+                    T { x: 12px; text: item.name; color: root.tab == item.id ? C.accent : C.text; }
+                    hit := TouchArea { mouse-cursor: pointer; clicked => { root.tab = item.id; } }
                 }
                 Rectangle { vertical-stretch: 1; }
                 Dim { text: "Default: " + root.default-name; horizontal-alignment: center; }
@@ -152,6 +207,72 @@ export component Main inherits Window {
         VerticalLayout {
             padding: 18px;
             spacing: 10px;
+
+            if root.tab == 5: VerticalLayout {
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    T { text: root.folder; horizontal-stretch: 1; color: C.dim; font-size: 11px; }
+                    Btn { text: "Folder"; enabled: !root.busy; clicked => { root.browse(); } }
+                    Btn { text: root.show-past ? "Back" : "History"; enabled: !root.busy; clicked => { if (root.show-past) { root.show-past = false; } else { root.history(); } } }
+                    Btn { text: "Terminal"; clicked => { root.to-terminal(); } }
+                    Btn { text: "New"; clicked => { root.new-chat(); } }
+                }
+                if root.show-past: ScrollView {
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 6px;
+                        padding-right: 8px;
+                        if root.past.length == 0: Dim { text: "No past chats in this folder."; }
+                        for p in root.past: Card {
+                            height: 38px;
+                            T { x: 12px; width: parent.width - 24px; text: p.title; }
+                            TouchArea { mouse-cursor: pointer; clicked => { root.resume(p.id); } }
+                        }
+                    }
+                }
+                if !root.show-past: scroll := ScrollView {
+                    // Follow the newest text unless you have scrolled up.
+                    property <length> was;
+                    content-width: self.visible-width;
+                    horizontal-scrollbar-policy: always-off;
+                    changed content-height => {
+                        if (-self.content-y >= self.was - self.visible-height - 40px) {
+                            self.content-y = min(0px, self.visible-height - self.content-height);
+                        }
+                        self.was = self.content-height;
+                    }
+                    VerticalLayout {
+                        width: scroll.visible-width;
+                        alignment: start;
+                        spacing: 8px;
+                        padding-right: 10px;
+                        if root.chat.length == 0: Dim { text: "Ask Claude anything. It works in the folder shown above."; }
+                        for row in root.chat: Bubble { entry: row; }
+                        if root.busy && root.asking == "": Dim { text: "Mini is working..."; }
+                    }
+                }
+                if root.asking != "": Card {
+                    selected: true;
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 8px;
+                        Text { text: "Allow this?\n" + root.asking; color: C.text; font-size: 12px; wrap: word-wrap; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: end;
+                            Btn { text: "Deny"; clicked => { root.allow(false); } }
+                            Btn { text: "Allow"; primary: true; clicked => { root.allow(true); } }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    LineEdit { placeholder-text: "Message Claude..."; text <=> root.draft; accepted => { root.send(root.draft); } }
+                    if !root.busy: Btn { text: "Send"; primary: true; clicked => { root.send(root.draft); } }
+                    if root.busy: Btn { text: "Stop"; clicked => { root.stop(); } }
+                }
+            }
 
             if root.tab == 0: VerticalLayout {
                 spacing: 10px;

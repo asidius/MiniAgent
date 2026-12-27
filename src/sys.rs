@@ -28,6 +28,12 @@ pub fn quiet(program: &str, args: &[&str]) -> Option<String> {
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
+pub fn pick_folder() -> Option<String> {
+    let script = "Add-Type -AssemblyName System.Windows.Forms; [Console]::OutputEncoding = [Text.Encoding]::UTF8; $d = New-Object Windows.Forms.FolderBrowserDialog; if ($d.ShowDialog() -eq 'OK') { $d.SelectedPath }";
+    let p = quiet("powershell", &["-NoProfile", "-STA", "-Command", script])?.trim().to_string();
+    (!p.is_empty()).then_some(p)
+}
+
 pub fn open(target: &str) {
     let _ = command("explorer").arg(target).spawn();
 }

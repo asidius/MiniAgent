@@ -11,6 +11,9 @@ Needs Windows 10 or 11. Windows Terminal recommended. Node.js is installed for y
 
 Updates: MiniAgent checks for a new release and installs it when you click **Update now**.
 
+## Chat
+Claude Code runs hidden and Mini shows the conversation, with Allow/Deny cards, past chats and a jump to the terminal. It uses your own Claude Code sign-in.
+
 ## Features
 | Omarchy | MiniAgent |
 |---|---|

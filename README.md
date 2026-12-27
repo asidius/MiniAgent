@@ -1,6 +1,6 @@
 # MiniAgent
 
-![Mini](assets/secured.png)
+![MiniAgent home screen](docs/home.png)
 
 Omarchy-style coding agent hub for Windows, run from the tray.
 
@@ -16,11 +16,14 @@ Claude Code runs hidden and Mini shows the conversation, with Allow/Deny cards, 
 
 The switch above the chat changes to Hermes, run hidden through `hermes acp`. It keeps its own model, memory and skills; set those up once in a terminal (`hermes setup`). Telegram and other messaging channels stay Hermes's own.
 
+## Look
+Paper on black, in the same dossier style as MiniNord: title plate, framed Claude / Hermes, folder and terminal boxes, `//` on what is chosen.
+
 ## Features
 | Omarchy | MiniAgent |
 |---|---|
 | Agent install and launch | 23 agents; 17 one-click via npm, the rest open their installer page |
-| Default agent | Agents tab |
+| Default agent | Settings > Agents |
 | Agents panel and limits | Claude and Codex 5-hour and weekly limits, Claude 7-day tokens, 95% warning |
 | Several subscriptions | Claude, Codex and Grok accounts |
 | Local models | Ollama, LM Studio or another machine; runs Claude Code, Codex, OpenCode, Qwen or Copilot on them |
@@ -28,7 +31,7 @@ The switch above the chat changes to Hermes, run hidden through `hermes acp`. It
 | Crash diagnosis | Watches the Application log, hands the crash to your agent |
 | Quake console | Windows Terminal drop-down |
 | Theme | Mini Vinyl Windows Terminal profile |
-| Make theme / app / game | Buttons on Home |
+| Make theme / app / game | Buttons under Settings > Usage |
 
 Not ported yet: voice (Omavoice), agent control of the desktop, theme preview studio, limits for other providers.
 

@@ -100,9 +100,12 @@ pub fn parse(line: &str) -> Vec<Ev> {
 
 /// Where the Windows installer puts the command, since this app's PATH may be old.
 pub fn program() -> PathBuf {
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        for name in ["hermes.exe", "hermes.cmd"] {
-            let p = Path::new(&local).join("hermes").join("bin").join(name);
+    let home = std::env::var_os("HERMES_HOME").map(PathBuf::from)
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|l| Path::new(&l).join("hermes")));
+    if let Some(home) = home {
+        // The second spot is where older installs kept it.
+        for rest in ["bin/hermes.exe", "bin/hermes.cmd", "hermes-agent/venv/Scripts/hermes.exe"] {
+            let p = home.join(rest);
             if p.is_file() {
                 return p;
             }

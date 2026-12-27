@@ -4,6 +4,7 @@ mod chat;
 mod config;
 mod crash;
 mod hermes;
+mod md;
 mod local;
 mod sys;
 mod update;
@@ -61,14 +62,14 @@ struct Talk {
 
 impl Talk {
     fn push(&self, kind: i32, text: impl Into<SharedString>) {
-        self.rows.push(ChatRow { kind, text: text.into() });
+        self.rows.push(row(kind, text.into()));
     }
 
     fn append(&self, more: &str) {
         let n = self.rows.row_count();
         match self.rows.row_data(n.wrapping_sub(1)) {
             Some(mut r) if r.kind == 1 => {
-                r.text = format!("{}{more}", r.text).into();
+                r = row(1, format!("{}{more}", r.text).into());
                 self.rows.set_row_data(n - 1, r);
             }
             _ => self.push(1, more),
@@ -87,6 +88,32 @@ impl Talk {
         self.end();
         self.id = None;
         self.rows.set_vec(vec![]);
+    }
+}
+
+fn row(kind: i32, text: SharedString) -> ChatRow {
+    let blocks = if kind == 1 { md::blocks(&text) } else { vec![] };
+    let blocks = list(blocks.into_iter().map(|b| Block { kind: b.kind, text: b.text.into(), mark: b.mark.into() }).collect());
+    ChatRow { kind, text, blocks }
+}
+
+fn past_rows(rows: Vec<(String, String)>) -> ModelRc<PastRow> {
+    list(rows.into_iter().map(|(id, title)| PastRow { id: id.into(), title: title.into() }).collect())
+}
+
+/// Fill the sidebar with this folder's chats.
+fn refresh_past(ui: &Main, s: &State, tx: &mpsc::Sender<Done>) {
+    if backend(&s.cfg) == chat::Kind::Hermes {
+        ui.set_loading(ui.get_past().row_count() == 0);
+        let (tx, n, dir) = (tx.clone(), s.talk.number, s.cfg.work_dir());
+        std::thread::spawn(move || {
+            let _ = tx.send(Done::Past(n, hermes::history(&dir)));
+        });
+    } else {
+        ui.set_loading(false);
+        let account = s.cfg.active.get("claude").cloned().unwrap_or_default();
+        let dir = s.cfg.account_dir("claude", &account).unwrap_or_default();
+        ui.set_past(past_rows(chat::history(&dir, &s.cfg.work_dir())));
     }
 }
 
@@ -120,8 +147,7 @@ fn send(ui: &Main, s: &mut State, tx: &mpsc::Sender<Done>, text: &str) {
         return;
     }
     ui.set_tab(5);
-    ui.set_show_past(false);
-    let account = chosen(s);
+        let account = chosen(s);
     if account != s.talk.account {
         s.talk.reset();
         s.talk.account = account.clone();
@@ -229,7 +255,7 @@ fn redraw(ui: &Main, s: &State) {
         name: a.name.into(),
         installed: agents::installed(a.cmd),
         is_default: s.cfg.default_agent == a.id,
-        can_install: !a.npm.is_empty(),
+        can_install: can_install(a),
     }).collect();
     rows.sort_by_key(|r| (!r.is_default, !r.installed));
     ui.set_agents(list(rows));
@@ -271,7 +297,7 @@ fn run(s: &State, id: &str, prompt: &str, model: Option<&local::Model>, console:
     }
     let mut script = String::new();
     if !agents::installed(a.cmd) {
-        if a.npm.is_empty() {
+        if !can_install(a) {
             sys::open(a.url);
             return Ok(format!("{} has its own installer. Opened its page.", a.name));
         }
@@ -284,7 +310,15 @@ fn run(s: &State, id: &str, prompt: &str, model: Option<&local::Model>, console:
     Ok(format!("{} is up!", a.name))
 }
 
+fn can_install(a: &agents::Agent) -> bool {
+    a.id == "hermes" || !a.npm.is_empty()
+}
+
 fn install_script(a: &agents::Agent) -> String {
+    // Hermes ships its own installer rather than an npm package.
+    if a.id == "hermes" {
+        return format!("{}\niex (irm https://hermesagent.com/install.ps1)\n{}\nhermes setup\n", agents::PATH_FIX, agents::PATH_FIX);
+    }
     format!(
         "{}\nif (-not (Get-Command npm -ErrorAction SilentlyContinue)) {{ winget install -e --id OpenJS.NodeJS.LTS\n{} }}\nnpm install -g {}\n",
         agents::PATH_FIX,
@@ -464,8 +498,7 @@ fn main() {
     on!(on_new_chat, |ui, s| {
         s.talk.reset();
         idle(&ui);
-        ui.set_show_past(false);
-        say(&ui, MOOD_OK, "Fresh start!");
+                say(&ui, MOOD_OK, "Fresh start!");
     });
     on!(on_switch, |ui, s, hermes| {
         let want = if hermes { "hermes" } else { "claude" };
@@ -476,24 +509,10 @@ fn main() {
         s.cfg.save();
         s.talk.reset();
         ui.set_hermes(hermes);
-        ui.set_show_past(false);
-    });
-    let hist = tx.clone();
-    on!(on_history, |ui, s| {
-        if backend(&s.cfg) == chat::Kind::Hermes {
-            ui.set_past(list(Vec::new()));
-            ui.set_loading(true);
-            ui.set_show_past(true);
-            let (tx, n, dir) = (hist.clone(), s.talk.number, s.cfg.work_dir());
-            std::thread::spawn(move || {
-                let _ = tx.send(Done::Past(n, hermes::history(&dir)));
             });
-            return;
-        }
-        ui.set_loading(false);
-        let dir = s.cfg.account_dir("claude", &s.cfg.active.get("claude").cloned().unwrap_or_default()).unwrap_or_default();
-        ui.set_past(list(chat::history(&dir, &s.cfg.work_dir()).into_iter().map(|(id, title)| PastRow { id: id.into(), title: title.into() }).collect()));
-        ui.set_show_past(true);
+    let past = tx.clone();
+    on!(on_history, |ui, s| {
+        refresh_past(&ui, &s, &past);
     });
     let load = tx.clone();
     on!(on_resume, |ui, s, id| {
@@ -505,7 +524,7 @@ fn main() {
             if let Err(e) = connect(&mut s, &load) {
                 s.talk.push(3, e.as_str());
             }
-            ui.set_show_past(false);
+            ui.set_current(s.talk.id.clone().unwrap_or_default().into());
             return;
         }
         let dir = s.cfg.account_dir("claude", &s.cfg.active.get("claude").cloned().unwrap_or_default()).unwrap_or_default();
@@ -514,8 +533,8 @@ fn main() {
         for (kind, text) in chat::transcript(&chat::project_dir(&dir, &s.cfg.work_dir()).join(format!("{id}.jsonl"))) {
             s.talk.push(kind, text);
         }
+        ui.set_current(id.clone());
         s.talk.id = Some(id.into());
-        ui.set_show_past(false);
     });
     {
         let tx = tx.clone();
@@ -559,7 +578,7 @@ fn main() {
     });
     on!(on_install, |ui, s, id| {
         let Some(a) = agents::find(&id) else { return };
-        if a.npm.is_empty() {
+        if !can_install(a) {
             sys::open(a.url);
         } else {
             report(&ui, sys::terminal(&install_script(a), &s.cfg.work_dir(), false).map(|_| format!("Installing {}...", a.name)));
@@ -699,6 +718,9 @@ fn main() {
     // Deliver background results on the UI thread.
     let timer = slint::Timer::default();
     {
+        // What the sidebar was last filled for.
+        let mut seen = None;
+        let past = tx.clone();
         let (weak, state) = (weak.clone(), state.clone());
         timer.start(slint::TimerMode::Repeated, Duration::from_millis(60), move || {
             let Some(ui) = weak.upgrade() else { return };
@@ -758,15 +780,11 @@ fn main() {
                         }
                     }
                     Done::Past(n, result) => {
-                        let s = state.borrow_mut();
-                        if n == s.talk.number {
+                        // A missing Hermes shows up when a message is sent.
+                        if n == state.borrow().talk.number {
                             ui.set_loading(false);
-                            match result {
-                                Ok(rows) => ui.set_past(list(rows.into_iter().map(|(id, title)| PastRow { id: id.into(), title: title.into() }).collect())),
-                                Err(e) => {
-                                    ui.set_show_past(false);
-                                    s.talk.push(3, e);
-                                }
+                            if let Ok(rows) = result {
+                                ui.set_past(past_rows(rows));
                             }
                         }
                     }
@@ -778,8 +796,7 @@ fn main() {
                         idle(&ui);
                         ui.set_work_dir(s.cfg.work_dir.clone().into());
                         ui.set_folder(s.cfg.work_dir().to_string_lossy().into_owned().into());
-                        ui.set_show_past(false);
-                    }
+                                            }
                     Done::Event(sys::Event::Show) => {
                         show(&ui);
                         redraw(&ui, &state.borrow());
@@ -796,6 +813,16 @@ fn main() {
                     }
                 }
             }
+            // A new chat, agent, folder or finished reply changes the list.
+            let s = state.borrow();
+            let key = (s.talk.number, s.cfg.chat.clone(), s.cfg.work_dir(), ui.get_busy());
+            if seen.as_ref() != Some(&key) {
+                if !key.3 {
+                    refresh_past(&ui, &s, &past);
+                }
+                seen = Some(key);
+            }
+            ui.set_current(s.talk.id.clone().unwrap_or_default().into());
         });
     }
 

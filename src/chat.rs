@@ -280,6 +280,17 @@ pub fn transcript(file: &Path) -> Vec<(i32, String)> {
     out
 }
 
+/// The first thing typed, reading no further than that.
+fn first_said(file: &Path) -> Option<String> {
+    let lines = BufReader::new(fs::File::open(file).ok()?).lines().map_while(Result::ok);
+    lines.take(200).filter_map(|l| serde_json::from_str::<Value>(&l).ok())
+        .filter(|v| v["type"] == "user" && v["isMeta"] != true && v["isSidechain"] != true)
+        .find_map(|v| {
+            let c = &v["message"]["content"];
+            c.as_str().or_else(|| c.as_array()?.iter().find_map(|b| b["text"].as_str())).filter(|t| !t.starts_with('<')).map(str::to_string)
+        })
+}
+
 /// Past chats in this folder, newest first: (id, title).
 pub fn history(config: &Path, cwd: &Path) -> Vec<(String, String)> {
     let Ok(rd) = fs::read_dir(project_dir(config, cwd)) else { return vec![] };
@@ -289,7 +300,7 @@ pub fn history(config: &Path, cwd: &Path) -> Vec<(String, String)> {
         .collect();
     files.sort_by(|a, b| b.0.cmp(&a.0));
     files.into_iter().take(30).filter_map(|(_, p)| {
-        let title = transcript(&p).into_iter().find(|m| m.0 == 0)?.1;
+        let title = first_said(&p)?;
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect();
         Some((p.file_stem()?.to_string_lossy().into_owned(), title))
     }).collect()

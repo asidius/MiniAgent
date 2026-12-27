@@ -322,7 +322,12 @@ mod titlebar {
             rect.top = top + if IsZoomed(hwnd) != 0 { GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER) } else { 0 };
             return result;
         }
-        let result = CallWindowProcW(old, hwnd, msg, w, l);
+        let mut result = CallWindowProcW(old, hwnd, msg, w, l);
+        // Windows can still find its own, now invisible, title bar and buttons under ours
+        // and swallow the clicks. All of that area belongs to the window.
+        if msg == WM_NCHITTEST && [HTCAPTION, HTSYSMENU, HTMINBUTTON, HTMAXBUTTON, HTCLOSE, HTHELP].iter().any(|&hit| result == hit as isize) {
+            result = HTCLIENT as isize;
+        }
         // The top edge went with the title bar, so it is found again for resizing.
         if msg == WM_NCHITTEST && result == HTCLIENT as isize && IsZoomed(hwnd) == 0 {
             let mut r: RECT = std::mem::zeroed();
@@ -344,6 +349,13 @@ mod titlebar {
             if GetWindowLongPtrW(hwnd, GWLP_WNDPROC) != proc as usize as isize {
                 OLD.store(SetWindowLongPtrW(hwnd, GWLP_WNDPROC, proc as usize as isize), Ordering::Relaxed);
                 SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                // A real change of size, there and back, so the drawing and the mouse agree
+                // on the new area (what maximising and restoring did by hand).
+                let mut r: RECT = std::mem::zeroed();
+                GetWindowRect(hwnd, &mut r);
+                for extra in [1, 0] {
+                    SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, r.right - r.left, r.bottom - r.top + extra, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                }
             }
             return 0;
         }

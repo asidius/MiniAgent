@@ -355,8 +355,9 @@ export component Main inherits Window {
                     border-width: 1px;
                     border-color: C.line;
                     Ticks { }
-                    Display { x: 10px; y: 6px; height: 28px; text: "Mini"; font-size: 24px; vertical-alignment: center; }
-                    Text { x: 10px; y: 35px; text: "//AGENT_"; color: C.dim; font-size: 9px; letter-spacing: 2px; }
+                    Image { x: 9px; y: 10px; width: 32px; height: 32px; source: @image-url("../assets/mark.png"); }
+                    Display { x: 49px; y: 6px; height: 28px; text: "Mini"; font-size: 23px; vertical-alignment: center; }
+                    Text { x: 49px; y: 35px; text: "//AGENT_"; color: C.dim; font-size: 9px; letter-spacing: 2px; }
                     Rectangle { x: parent.width - 18px; y: 10px; width: 8px; height: 8px; border-radius: 4px; background: C.brand; }
                 }
                 Btn { text: "+  New chat"; primary: true; height: 36px; clicked => { root.new-chat(); root.tab = 5; } }

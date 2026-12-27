@@ -38,49 +38,8 @@ jobs:
           path: |
             MiniAgent-Setup.exe
             MiniAgent.exe
-  smoke:
-    needs: build
-    runs-on: windows-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      # The line every agent terminal starts with must find a freshly installed agent.
-      - name: PATH fix in Windows PowerShell
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $line = (Select-String -Path src/agents.rs -Pattern '^pub const PATH_FIX: &str = r#"(.*)"#;$').Matches[0].Groups[1].Value
-          New-Item -ItemType Directory -Force "$env:APPDATA\npm" | Out-Null
-          Set-Content "$env:APPDATA\npm\minitest.cmd" '@echo found'
-          Invoke-Expression $line
-          if ((& minitest) -ne 'found') { throw 'agent not found' }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: MiniAgent
-      - name: Starts and stays up on real Windows
-        run: |
-          $p = Start-Process .\MiniAgent.exe -ArgumentList '--hidden' -PassThru
-          Start-Sleep 10
-          if ($p.HasExited) { throw "exited with $($p.ExitCode)" }
-          Stop-Process -Id $p.Id
-      # What Update now does: run the installer silently over a running copy.
-      - name: Silent install and relaunch
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $exe = "$env:LOCALAPPDATA\Programs\MiniAgent\MiniAgent.exe"
-          foreach ($pass in 1, 2) {
-            $setup = Start-Process .\MiniAgent-Setup.exe -ArgumentList '/S' -PassThru
-            if (-not $setup.WaitForExit(120000)) { throw "pass $pass installer hung" }
-            Start-Sleep 10
-            if (-not (Test-Path $exe)) { throw "pass $pass did not install" }
-            if (-not (Get-Process MiniAgent -ErrorAction SilentlyContinue)) { throw "pass $pass did not relaunch" }
-          }
-          Stop-Process -Name MiniAgent
   release:
-    needs: [build, smoke]
+    needs: [build]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

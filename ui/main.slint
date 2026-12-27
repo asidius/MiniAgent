@@ -274,6 +274,10 @@ export component Main inherits Window {
     callback to-terminal();
     callback check-update();
     callback update();
+    callback drag-window();
+    callback minimize();
+    callback maximize();
+    callback close-window();
 
     callback launch(string);
     callback console();
@@ -307,6 +311,10 @@ export component Main inherits Window {
         Rectangle {
             width: 220px;
             background: C.side;
+            TouchArea {
+                y: 0; height: 60px;
+                pointer-event(e) => { if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) { root.drag-window(); } }
+            }
             VerticalLayout {
                 padding: 12px;
                 spacing: 10px;
@@ -372,6 +380,14 @@ export component Main inherits Window {
         Rectangle {
             background: C.bg;
 
+            // The title strip: drag it, or double click to fill the screen.
+            TouchArea {
+                y: 0; height: 30px;
+                pointer-event(e) => { if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) { root.drag-window(); } }
+            }
+            Rectangle {
+            y: 30px; height: parent.height - 30px;
+
             // A faint Mini keeps watch behind the conversation.
             if root.tab == 5 && !root.empty: Image {
                 x: parent.width - self.width - 8px;
@@ -385,6 +401,7 @@ export component Main inherits Window {
 
             if root.tab == 5: VerticalLayout {
                 padding: 14px;
+                padding-top: 4px;
                 spacing: 10px;
                 HorizontalLayout {
                     spacing: 10px;
@@ -744,6 +761,19 @@ export component Main inherits Window {
                 Dim { text: "Win+Ctrl+Shift+A launch   Win+Ctrl+X open   Win+Ctrl+` console"; }
             }
             }
+            }
+        }
+    }
+
+    // Minimise, maximise, close.
+    for kind in [0, 1, 2]: Rectangle {
+        x: root.width - 126px + kind * 42px; y: 0; width: 42px; height: 30px;
+        background: hit.has-hover ? (kind == 2 ? #c42b1c : C.raised) : transparent;
+        if kind == 0: Rectangle { x: 16px; y: 15px; width: 10px; height: 1px; background: C.dim; }
+        if kind == 1: Rectangle { x: 16px; y: 10px; width: 10px; height: 10px; border-width: 1px; border-color: C.dim; }
+        if kind == 2: Text { text: "×"; color: hit.has-hover ? white : C.dim; font-size: 18px; horizontal-alignment: center; vertical-alignment: center; }
+        hit := TouchArea {
+            clicked => { if (kind == 0) { root.minimize(); } else if (kind == 1) { root.maximize(); } else { root.close-window(); } }
         }
     }
 }

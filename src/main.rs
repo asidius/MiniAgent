@@ -357,6 +357,8 @@ fn report(ui: &Main, r: Result<String, String>) {
 fn show(ui: &Main) {
     let _ = ui.show();
     ui.window().set_minimized(false);
+    // The window may be a new one each time it is shown, and exists a moment later.
+    slint::Timer::single_shot(Duration::from_millis(1), sys::frame);
 }
 
 fn main() {
@@ -889,6 +891,41 @@ fn main() {
             let _ = slint::quit_event_loop();
         }
         slint::CloseRequestResponse::HideWindow
+    });
+    // The title bar is part of the design.
+    let weak = ui.as_weak();
+    ui.on_drag_window(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        // A second press soon after the first is a double click.
+        thread_local!(static LAST: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) });
+        let now = std::time::Instant::now();
+        if LAST.replace(Some(now)).is_some_and(|t| now - t < Duration::from_millis(400)) {
+            LAST.set(None);
+            ui.window().set_maximized(!ui.window().is_maximized());
+        } else {
+            sys::drag();
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_minimize(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.window().set_minimized(true);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_maximize(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.window().set_maximized(!ui.window().is_maximized());
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_close_window(move || {
+        if !cfg!(windows) {
+            let _ = slint::quit_event_loop();
+        }
+        if let Some(ui) = weak.upgrade() {
+            let _ = ui.window().hide();
+        }
     });
     if !std::env::args().any(|a| a == "--hidden") {
         show(&ui);

@@ -298,3 +298,75 @@ mod win {
         });
     }
 }
+
+/// Windows keeps the frame (resize, snap, shadow) but not the title bar: the window draws it.
+#[cfg(windows)]
+mod titlebar {
+    use std::sync::atomic::{AtomicIsize, Ordering};
+    use windows_sys::Win32::{
+        Foundation::*,
+        System::Threading::GetCurrentThreadId,
+        UI::{Input::KeyboardAndMouse::ReleaseCapture, WindowsAndMessaging::*},
+    };
+
+    static OLD: AtomicIsize = AtomicIsize::new(0);
+    static WINDOW: AtomicIsize = AtomicIsize::new(0);
+
+    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        let old: WNDPROC = std::mem::transmute::<isize, WNDPROC>(OLD.load(Ordering::Relaxed));
+        if msg == WM_NCCALCSIZE && w != 0 {
+            let rect = &mut (*(l as *mut NCCALCSIZE_PARAMS)).rgrc[0];
+            let top = rect.top;
+            let result = CallWindowProcW(old, hwnd, msg, w, l);
+            // Maximised, the frame hangs over the screen's edge: stay below it.
+            rect.top = top + if IsZoomed(hwnd) != 0 { GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER) } else { 0 };
+            return result;
+        }
+        let result = CallWindowProcW(old, hwnd, msg, w, l);
+        // The top edge went with the title bar, so it is found again for resizing.
+        if msg == WM_NCHITTEST && result == HTCLIENT as isize && IsZoomed(hwnd) == 0 {
+            let mut r: RECT = std::mem::zeroed();
+            GetWindowRect(hwnd, &mut r);
+            let (x, y) = ((l & 0xffff) as i16 as i32, ((l >> 16) & 0xffff) as i16 as i32);
+            if y < r.top + 6 {
+                return if x < r.left + 16 { HTTOPLEFT } else if x > r.right - 16 { HTTOPRIGHT } else { HTTOP } as isize;
+            }
+        }
+        result
+    }
+
+    unsafe extern "system" fn find(hwnd: HWND, _: LPARAM) -> BOOL {
+        let mut title = [0u16; 16];
+        let n = GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32);
+        // The tray's hidden window has another style: only the real one has a caption.
+        if String::from_utf16_lossy(&title[..n as usize]) == "MiniAgent" && GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION && IsWindowVisible(hwnd) != 0 {
+            WINDOW.store(hwnd as isize, Ordering::Relaxed);
+            if GetWindowLongPtrW(hwnd, GWLP_WNDPROC) != proc as usize as isize {
+                OLD.store(SetWindowLongPtrW(hwnd, GWLP_WNDPROC, proc as usize as isize), Ordering::Relaxed);
+                SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            return 0;
+        }
+        1
+    }
+
+    pub fn frame() {
+        unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(find), 0) };
+    }
+
+    pub fn drag() {
+        let hwnd = WINDOW.load(Ordering::Relaxed) as HWND;
+        if !hwnd.is_null() {
+            unsafe {
+                ReleaseCapture();
+                PostMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as usize, 0);
+            }
+        }
+    }
+}
+#[cfg(windows)]
+pub use titlebar::{drag, frame};
+#[cfg(not(windows))]
+pub fn frame() {}
+#[cfg(not(windows))]
+pub fn drag() {}

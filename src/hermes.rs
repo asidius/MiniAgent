@@ -162,6 +162,42 @@ pub fn delete(id: &str) -> Result<(), String> {
     }
 }
 
+/// Run `hermes gateway <verb>` hidden and return what it printed.
+pub fn gateway(verb: &str) -> String {
+    // A file rather than a pipe: a gateway it starts would hold a pipe open for good.
+    let log = std::env::temp_dir().join("miniagent-gateway.txt");
+    let run = || -> std::io::Result<()> {
+        let out = std::fs::File::create(&log)?;
+        let mut c = Command::new(program());
+        c.args(["gateway", verb]).env("PYTHONIOENCODING", "utf-8").env("NO_COLOR", "1")
+            .stdin(Stdio::null()).stderr(out.try_clone()?).stdout(out);
+        crate::chat::hide(&mut c);
+        c.status().map(|_| ())
+    };
+    match run() {
+        Ok(()) => tail(&std::fs::read_to_string(&log).unwrap_or_default()),
+        Err(e) => format!("Could not run Hermes ({e}). Install it on the Agents tab."),
+    }
+}
+
+/// The last lines, without colour codes.
+fn tail(text: &str) -> String {
+    let mut plain = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            chars.by_ref().find(|c| c.is_ascii_alphabetic());
+        } else {
+            plain.push(c);
+        }
+    }
+    let lines: Vec<_> = plain.lines().map(str::trim_end).filter(|l| !l.is_empty()).collect();
+    if lines.is_empty() {
+        return "Done.".into();
+    }
+    lines[lines.len().saturating_sub(10)..].join("\n")
+}
+
 fn past(result: &Value) -> Vec<(String, String)> {
     result["sessions"].as_array().into_iter().flatten().filter_map(|s| {
         let id = s["sessionId"].as_str()?;
@@ -172,6 +208,12 @@ fn past(result: &Value) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trims_output() {
+        assert_eq!(tail("\x1b[32mrunning\x1b[0m\n\n"), "running");
+        assert_eq!(tail(""), "Done.");
+    }
 
     #[test]
     fn reads_acp() {

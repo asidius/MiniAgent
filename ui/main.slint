@@ -221,6 +221,10 @@ export component Main inherits Window {
     callback new-chat();
     callback history();
     callback resume(string);
+    callback gateway(string);
+    in property <string> gateway-note;
+    in property <bool> gateway-busy;
+    changed tab => { if (self.tab == 6) { self.gateway("status"); } }
     callback remove-chat(string);
     // The chat whose delete was clicked once.
     property <string> doomed;
@@ -436,12 +440,12 @@ export component Main inherits Window {
                 HorizontalLayout {
                     spacing: 6px;
                     IconBtn { icon: @image-url("../assets/icons/back.svg"); clicked => { root.tab = 5; } }
-                    for name[i] in ["Usage", "Agents", "Local", "Accounts", "General"]: Rectangle {
+                    for item in [{ name: "Usage", id: 0 }, { name: "Agents", id: 1 }, { name: "Local", id: 2 }, { name: "Accounts", id: 3 }, { name: "Gateway", id: 6 }, { name: "General", id: 4 }]: Rectangle {
                         height: 34px;
                         border-radius: 10px;
-                        background: root.tab == i ? C.tint : pick.has-hover ? C.panel : transparent;
-                        T { text: name; horizontal-alignment: center; color: root.tab == i ? C.accent : C.text; }
-                        pick := TouchArea { mouse-cursor: pointer; clicked => { root.tab = i; } }
+                        background: root.tab == item.id ? C.tint : pick.has-hover ? C.panel : transparent;
+                        T { text: item.name; horizontal-alignment: center; color: root.tab == item.id ? C.accent : C.text; }
+                        pick := TouchArea { mouse-cursor: pointer; clicked => { root.tab = item.id; } }
                     }
                 }
             if root.tab == 0: VerticalLayout {
@@ -596,6 +600,37 @@ export component Main inherits Window {
                             }
                         }
                     }
+                }
+            }
+
+            if root.tab == 6: VerticalLayout {
+                alignment: start;
+                spacing: 12px;
+                T { text: "Hermes gateway"; font-size: 15px; font-weight: 700; }
+                Dim { text: "Keeps Telegram and other channels answering. Uses memory while it runs."; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Btn { text: "Start"; primary: true; enabled: !root.gateway-busy; clicked => { root.gateway("start"); } }
+                    Btn { text: "Stop"; enabled: !root.gateway-busy; clicked => { root.gateway("stop"); } }
+                    Btn { text: "Restart"; enabled: !root.gateway-busy; clicked => { root.gateway("restart"); } }
+                    Btn { text: "Status"; enabled: !root.gateway-busy; clicked => { root.gateway("status"); } }
+                    Rectangle { }
+                }
+                Card {
+                    height: 190px;
+                    Text {
+                        x: 12px; y: 10px; width: parent.width - 24px; height: parent.height - 20px;
+                        text: root.gateway-busy ? "Working..." : root.gateway-note;
+                        color: C.dim; font-size: 11px; wrap: word-wrap; overflow: elide; vertical-alignment: top;
+                    }
+                }
+                T { text: "These open a terminal, as they may ask questions."; color: C.dim; font-size: 11px; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Btn { text: "Start with Windows"; clicked => { root.gateway("install"); } }
+                    Btn { text: "Remove from startup"; clicked => { root.gateway("uninstall"); } }
+                    Btn { text: "Dashboard"; clicked => { root.gateway("dashboard"); } }
+                    Rectangle { }
                 }
             }
 

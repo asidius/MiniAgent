@@ -33,6 +33,7 @@ enum Done {
     /// From the chat numbered so.
     Chat(u64, chat::Ev),
     Folder(String),
+    Gateway(String),
     Deleted(Result<(), String>),
     Past(u64, Result<Vec<(String, String)>, String>),
 }
@@ -532,6 +533,27 @@ fn main() {
             let _ = gone.send(Done::Deleted(chat::delete(&dir, &s.cfg.work_dir(), &id)));
         }
     });
+    let gate = tx.clone();
+    on!(on_gateway, |ui, s, verb| {
+        match verb.as_str() {
+            // These may ask questions or need Windows' approval.
+            "install" | "uninstall" | "dashboard" => {
+                let args: Vec<String> = if verb == "dashboard" { vec![verb.to_string()] } else { vec!["gateway".into(), verb.to_string()] };
+                let script = agents::script(&s.cfg.env_for("hermes"), "hermes", &args);
+                report(&ui, sys::terminal(&script, &s.cfg.work_dir(), false).map(|_| "Opened a terminal.".into()));
+            }
+            "start" | "stop" | "restart" | "status" => {
+                if !ui.get_gateway_busy() {
+                    ui.set_gateway_busy(true);
+                    let (tx, verb) = (gate.clone(), verb.to_string());
+                    std::thread::spawn(move || {
+                        let _ = tx.send(Done::Gateway(hermes::gateway(&verb)));
+                    });
+                }
+            }
+            _ => {}
+        }
+    });
     let load = tx.clone();
     on!(on_resume, |ui, s, id| {
         if backend(&s.cfg) == chat::Kind::Hermes {
@@ -796,6 +818,10 @@ fn main() {
                         if n == s.talk.number {
                             heard(&ui, &mut s.talk, e);
                         }
+                    }
+                    Done::Gateway(note) => {
+                        ui.set_gateway_busy(false);
+                        ui.set_gateway_note(note.into());
                     }
                     Done::Deleted(result) => {
                         let s = state.borrow();

@@ -26,6 +26,7 @@ global C {
     out property <color> ink: #121212;
     out property <color> tint: #2b2b29;
     out property <color> warn: #e0b866;
+    out property <color> art: #5a5a5a; // one grey for Mini and the Japanese lettering
 }
 
 component T inherits Text { color: C.text; font-size: 13px; vertical-alignment: center; overflow: elide; }
@@ -367,7 +368,7 @@ export component Main inherits Window {
                         alignment: start;
                         spacing: 2px;
                         if root.past.length == 0: Dim { text: root.loading ? "Looking..." : "No chats here yet."; }
-                        if root.past.length == 0 && !root.loading && root.tab == 5 && root.empty: Image { width: 188px; height: 170px; image-fit: contain; source: @image-url("../assets/art/doze-reader.png"); opacity: 0.8; }
+                        if root.past.length == 0 && !root.loading && root.tab == 5 && root.empty: Image { width: 188px; height: 170px; image-fit: contain; source: @image-url("../assets/art/doze-reader.png"); colorize: C.art; }
                         for p in root.past: Rectangle {
                             height: 30px;
                             border-radius: 3px;
@@ -396,8 +397,8 @@ export component Main inherits Window {
                 if !(root.tab == 5 && root.empty): VerticalLayout {
                     spacing: 6px;
                     Text { text: root.speech; wrap: word-wrap; color: C.text; font-size: 11px; horizontal-alignment: center; }
-                    if root.tab == 5: Image { height: 112px; image-fit: contain; source: root.head; }
-                    if root.tab != 5: Image { height: 170px; image-fit: contain; source: root.outfit; }
+                    if root.tab == 5: Image { height: 112px; image-fit: contain; source: root.head; colorize: C.art; }
+                    if root.tab != 5: Image { height: 170px; image-fit: contain; source: root.outfit; colorize: C.art; }
                 }
                 Rectangle {
                     height: 36px;
@@ -477,8 +478,9 @@ export component Main inherits Window {
                         height: parent.height - 6px;
                         image-fit: contain;
                         source: root.face;
+                        colorize: C.art;
                     }
-                    Kana { x: parent.width - 16px; y: 8px; width: 14px; size: 12px; }
+                    Kana { x: parent.width - 16px; y: 8px; width: 14px; size: 12px; ink: C.art; }
                     VerticalLayout {
                         x: 4px;
                         width: parent.column;

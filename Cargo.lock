@@ -2384,6 +2384,7 @@ name = "miniagent"
 version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
+ "libc",
  "native-tls",
  "serde",
  "serde_json",
@@ -3824,6 +3825,7 @@ dependencies = [
  "const-field-offset",
  "i-slint-backend-linuxkms",
  "i-slint-backend-selector",
+ "i-slint-backend-winit",
  "i-slint-common",
  "i-slint-core",
  "i-slint-core-macros",

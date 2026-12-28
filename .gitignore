@@ -1,2 +1,5 @@
 /target
 *.exe
+/linux/pkg/
+/linux/src/
+/linux/*.pkg.tar.zst

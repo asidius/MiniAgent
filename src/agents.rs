@@ -53,7 +53,7 @@ pub fn installed(cmd: &str) -> bool {
     if let Some(a) = std::env::var_os("APPDATA") {
         dirs.push(std::path::Path::new(&a).join("npm"));
     }
-    if let Some(h) = std::env::var_os("USERPROFILE") {
+    if let Some(h) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
         dirs.push(std::path::Path::new(&h).join(".local/bin"));
     }
     if let Some(l) = std::env::var_os("LOCALAPPDATA") {
@@ -96,6 +96,15 @@ fn literal(s: &str) -> String {
     out
 }
 
+/// An argument for a program, in the shell the terminal runs.
+pub fn quote(s: &str) -> String {
+    if cfg!(windows) { ps_quote(s) } else { sh_quote(s) }
+}
+
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
 /// An argument for a program. Windows PowerShell drops embedded double quotes, so they become single.
 pub fn ps_quote(s: &str) -> String {
     literal(&s.replace('"', "'"))
@@ -104,8 +113,28 @@ pub fn ps_quote(s: &str) -> String {
 /// Rebuild PATH in the new terminal. It inherits MiniAgent's, which is stale after an install.
 pub const PATH_FIX: &str = r#"$env:Path = (@([Environment]::GetEnvironmentVariable('Path','Machine'), [Environment]::GetEnvironmentVariable('Path','User'), $env:Path, "$env:APPDATA\npm", "$env:USERPROFILE\.local\bin") -join ';')"#;
 
-/// The PowerShell script that runs an agent.
+/// Where installers put commands, which a running app may not see yet.
+pub const SH_PATH: &str = r#"export PATH="$HOME/.local/bin:$PATH""#;
+
+/// The script that runs an agent: PowerShell on Windows, bash elsewhere.
 pub fn script(env: &[(String, String)], cmd: &str, args: &[String]) -> String {
+    if cfg!(windows) { ps_script(env, cmd, args) } else { sh_script(env, cmd, args) }
+}
+
+fn sh_script(env: &[(String, String)], cmd: &str, args: &[String]) -> String {
+    let mut s = format!("{SH_PATH}\n");
+    for (k, v) in env {
+        s += &format!("export {k}={}\n", sh_quote(v));
+    }
+    s += &sh_quote(cmd);
+    for a in args {
+        s += " ";
+        s += &sh_quote(a);
+    }
+    s
+}
+
+fn ps_script(env: &[(String, String)], cmd: &str, args: &[String]) -> String {
     let mut s = format!("{PATH_FIX}\n");
     for (k, v) in env {
         s += &format!("$env:{k}={}\n", literal(v));
@@ -136,8 +165,13 @@ mod tests {
 
     #[test]
     fn env_keeps_json_quotes() {
-        let s = script(&[("X".into(), "{\"a\":1}".into())], "claude", &[]);
+        let s = ps_script(&[("X".into(), "{\"a\":1}".into())], "claude", &[]);
         assert_eq!(s, format!("{PATH_FIX}\n$env:X='{{\"a\":1}}'\n& 'claude'"));
+    }
+
+    #[test]
+    fn bash_quoting_cannot_escape() {
+        assert_eq!(sh_quote("a'; rm x $(y)"), r"'a'\''; rm x $(y)'");
     }
 
     #[test]

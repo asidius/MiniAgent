@@ -2,14 +2,30 @@
 
 ![MiniAgent home screen](docs/home.png)
 
-Omarchy-style coding agent hub for Windows, run from the tray.
+Omarchy-style coding agent hub for Windows and Arch Linux.
 
 ## Install
+
+### Windows
 Get `MiniAgent-Setup.exe` from [Releases](../../releases). It is unsigned, so SmartScreen will ask.
 
 Needs Windows 10 or 11. Windows Terminal recommended. Node.js is installed for you on the first agent install.
 
 Updates: MiniAgent checks for a new release and installs it when you click **Update now**.
+
+### Arch, CachyOS, Omarchy
+Download `miniagent-x86_64.pkg.tar.zst` from [Releases](../../releases), then:
+
+```sh
+sudo pacman -U miniagent-x86_64.pkg.tar.zst
+```
+
+Differences from Windows:
+- No tray, crash watch or built-in hotkeys. Bind `miniagent --launch` and `miniagent --console` to keys. On Hyprland: `bind = SUPER SHIFT, A, exec, miniagent --launch`.
+- Agents open in `$TERMINAL` or the first terminal found. npm agents install into `~/.local`.
+- The folder picker needs `zenity` or `kdialog`.
+
+Not yet confirmed on real hardware.
 
 ## Chat
 Claude Code runs hidden and Mini shows the conversation, with Allow/Deny cards, past chats and a jump to the terminal. It uses your own Claude Code sign-in.
@@ -35,7 +51,7 @@ Paper on black, in the same dossier style as MiniNord: title plate, framed Claud
 
 Not ported yet: voice (Omavoice), agent control of the desktop, theme preview studio, limits for other providers.
 
-## Hotkeys
+## Hotkeys (Windows)
 - `Win+Ctrl+Shift+A` launch default agent
 - `Win+Ctrl+X` open MiniAgent
 - ``Win+Ctrl+` `` agent console
@@ -44,7 +60,7 @@ Not ported yet: voice (Omavoice), agent control of the desktop, theme preview st
 Unlike Omarchy, agents **ask before acting** by default. Turn on *Unattended mode* in Settings to change that.
 
 ## Build
-`cargo test`, then `cargo build --release --target x86_64-pc-windows-gnu`.
+`cargo test`, then `cargo build --release --target x86_64-pc-windows-gnu` for Windows, or `cd linux && makepkg -si` on Arch.
 
 ## Fonts
 

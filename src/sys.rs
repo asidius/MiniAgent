@@ -44,22 +44,15 @@ fn local_time() -> (u16, u16, usize, u16, usize) {
     (t.wHour, t.wMinute, t.wDayOfWeek as usize, t.wDay, t.wMonth as usize)
 }
 
-/// Elsewhere only for development, so UTC will do.
 #[cfg(not(windows))]
 fn local_time() -> (u16, u16, usize, u16, usize) {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let days = secs / 86400;
-    // Days since 1970 to a calendar date (Howard Hinnant's method).
-    let z = days + 719468;
-    let doe = z % 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    ((secs / 3600 % 24) as u16, (secs / 60 % 60) as u16, ((days + 4) % 7) as usize, day as u16, month as usize)
+    crate::linux::local_time()
 }
 
+#[cfg(not(windows))]
+pub use crate::linux::pick_folder;
+
+#[cfg(windows)]
 pub fn pick_folder() -> Option<String> {
     let script = "Add-Type -AssemblyName System.Windows.Forms; [Console]::OutputEncoding = [Text.Encoding]::UTF8; $d = New-Object Windows.Forms.FolderBrowserDialog; if ($d.ShowDialog() -eq 'OK') { $d.SelectedPath }";
     let p = quiet("powershell", &["-NoProfile", "-STA", "-Command", script])?.trim().to_string();
@@ -67,11 +60,17 @@ pub fn pick_folder() -> Option<String> {
 }
 
 pub fn open(target: &str) {
-    let _ = command("explorer").arg(target).spawn();
+    let _ = command(if cfg!(windows) { "explorer" } else { "xdg-open" }).arg(target).spawn();
 }
 
 /// Run a PowerShell script in a new terminal window.
 pub fn terminal(script: &str, dir: &Path, console: bool) -> Result<(), String> {
+    #[cfg(not(windows))]
+    {
+        let _ = console;
+        return crate::linux::terminal(script, dir);
+    }
+    #[allow(unreachable_code)]
     let code = crate::agents::encode(script);
     let ps = ["powershell", "-NoLogo", "-NoExit", "-ExecutionPolicy", "RemoteSigned", "-EncodedCommand", &code];
     // Windows Terminal splits its command line at semicolons.
@@ -109,15 +108,7 @@ pub fn terminal_profile() {
 pub use win::{autostart, events, first_instance, notify, set_autostart};
 
 #[cfg(not(windows))]
-mod other {
-    pub fn autostart() -> bool { false }
-    pub fn set_autostart(_: bool) {}
-    pub fn first_instance() -> bool { true }
-    pub fn notify(_: &str, _: &str) {}
-    pub fn events(_: impl Fn(super::Event) + Send + 'static) {}
-}
-#[cfg(not(windows))]
-pub use other::*;
+pub use crate::linux::{autostart, events, first_instance, notify, set_autostart};
 
 #[cfg(windows)]
 mod win {

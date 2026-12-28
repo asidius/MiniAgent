@@ -7,6 +7,8 @@ mod hermes;
 mod md;
 mod local;
 mod sys;
+#[cfg(not(windows))]
+mod linux;
 mod update;
 mod usage;
 
@@ -318,6 +320,14 @@ fn can_install(a: &agents::Agent) -> bool {
 }
 
 fn install_script(a: &agents::Agent) -> String {
+    if !cfg!(windows) {
+        let path = agents::SH_PATH;
+        if a.id == "hermes" {
+            return format!("{path}\ncurl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash\n{path}\nhermes setup\n");
+        }
+        // Into ~/.local, so no administrator rights are needed for the agent itself.
+        return format!("{path}\ncommand -v npm >/dev/null || sudo pacman -S --needed nodejs npm\nnpm install -g --prefix \"$HOME/.local\" {}\n", agents::quote(a.npm));
+    }
     // Hermes ships its own installer rather than an npm package.
     if a.id == "hermes" {
         return format!("{}\niex (irm https://hermesagent.com/install.ps1)\n{}\nhermes setup\n", agents::PATH_FIX, agents::PATH_FIX);
@@ -362,6 +372,23 @@ fn show(ui: &Main) {
 }
 
 fn main() {
+    #[cfg(not(windows))]
+    {
+        if std::env::args().any(|a| a == "--self-update") {
+            if let Err(e) = update::self_update() {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        // Started from the desktop, PATH often lacks where the agents live.
+        let mut dirs = vec![config::home().join(".local/bin")];
+        dirs.extend(std::env::var_os("PATH").iter().flat_map(std::env::split_paths));
+        if let Ok(path) = std::env::join_paths(dirs) {
+            std::env::set_var("PATH", path);
+        }
+        let _ = slint::set_xdg_app_id("miniagent");
+    }
     if !sys::first_instance() {
         return;
     }
@@ -371,6 +398,7 @@ fn main() {
     sys::terminal_profile();
     {
         let s = state.borrow();
+        ui.set_linux(!cfg!(windows));
         ui.set_unattended(s.cfg.unattended);
         ui.set_crash_watch(s.cfg.crash_watch);
         ui.set_autostart(sys::autostart());
@@ -607,8 +635,9 @@ fn main() {
     });
     on!(on_make, |ui, s, kind| {
         let p = match kind.as_str() {
-            "theme" => "Ask me for a mood, then make a Windows theme (.theme file, wallpaper, accent and Windows Terminal scheme). Show it before applying.",
-            "app" => "Ask me what small Windows app I want, then build it in a new folder here.",
+            "theme" if cfg!(windows) => "Ask me for a mood, then make a Windows theme (.theme file, wallpaper, accent and Windows Terminal scheme). Show it before applying.",
+            "theme" => "Ask me for a mood, then make a desktop theme for this Linux system (Omarchy if present). Show it before applying.",
+            "app" => "Ask me what small desktop app I want, then build it in a new folder here.",
             _ => "Ask me what game I want, then make it as a single offline HTML page in a new folder here.",
         };
         report(&ui, run_default(&s, p, false));
@@ -647,7 +676,7 @@ fn main() {
     on!(on_pull, |ui, s, name| {
         let name = name.trim();
         if !name.is_empty() {
-            let script = format!("ollama pull {}", agents::ps_quote(name));
+            let script = format!("ollama pull {}", agents::quote(name));
             report(&ui, sys::terminal(&script, &s.cfg.work_dir(), false).map(|_| "Downloading. Press Scan when done.".into()));
         }
     });
@@ -698,7 +727,8 @@ fn main() {
         let _ = &s;
         let _ = config::sync(&config::home(), &[]);
         let p = config::instructions(&config::home());
-        report(&ui, sys::terminal(&format!("notepad {}; exit", agents::ps_quote(&p.to_string_lossy())), &config::home(), false).map(|_| "Save, then press Sync.".into()));
+        let editor = if cfg!(windows) { "notepad" } else { "${EDITOR:-nano}" };
+        report(&ui, sys::terminal(&format!("{editor} {}; exit", agents::quote(&p.to_string_lossy())), &config::home(), false).map(|_| "Save, then press Sync.".into()));
     });
     on!(on_sync, |ui, s| {
         let extra: Vec<_> = s.cfg.all_accounts().into_iter().filter(|a| a.1 != "Main").map(|a| a.2).collect();
@@ -709,6 +739,16 @@ fn main() {
     });
     on!(on_get, |ui, s, what| {
         let winget = |id: &str, source: &str| sys::terminal(&format!("winget install -e --id {id}{source}"), &s.cfg.work_dir(), false).map(|_| "Installing...".to_string());
+        if !cfg!(windows) {
+            match what.as_str() {
+                "ollama" => report(&ui, sys::terminal("sudo pacman -S --needed ollama && sudo systemctl enable --now ollama", &s.cfg.work_dir(), false).map(|_| "Installing...".to_string())),
+                "lmstudio" => sys::open("https://lmstudio.ai/download"),
+                "claude-app" => sys::open("https://claude.ai/download"),
+                "chatgpt-app" => sys::open("https://chatgpt.com/download"),
+                _ => {}
+            }
+            return;
+        }
         match what.as_str() {
             "ollama" => report(&ui, winget("Ollama.Ollama", "")),
             "lmstudio" => report(&ui, winget("ElementLabs.LMStudio", "")),
@@ -904,6 +944,13 @@ fn main() {
             ui.window().set_maximized(!ui.window().is_maximized());
         } else {
             sys::drag();
+            #[cfg(not(windows))]
+            {
+                use slint::winit_030::WinitWindowAccessor;
+                ui.window().with_winit_window(|w: &slint::winit_030::winit::window::Window| {
+                    let _ = w.drag_window();
+                });
+            }
             // Windows keeps the mouse while it moves the window, so the release never
             // arrives and every later click would still belong to the title bar.
             let weak = ui.as_weak();

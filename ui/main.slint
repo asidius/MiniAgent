@@ -253,6 +253,8 @@ export component Main inherits Window {
     in-out property <bool> unattended;
     in-out property <bool> crash-watch;
     in-out property <bool> autostart;
+    in property <bool> linux;
+    no-frame: root.linux;
     in property <bool> has-crash;
     in property <string> version;
     in property <string> new-version;
@@ -786,7 +788,7 @@ export component Main inherits Window {
                 T { text: "These open a terminal, as they may ask questions."; color: C.dim; font-size: 11px; }
                 HorizontalLayout {
                     spacing: 8px;
-                    Btn { text: "Start with Windows"; clicked => { root.gateway("install"); } }
+                    Btn { text: root.linux ? "Start with the system" : "Start with Windows"; clicked => { root.gateway("install"); } }
                     Btn { text: "Remove from startup"; clicked => { root.gateway("uninstall"); } }
                     Btn { text: "Dashboard"; clicked => { root.gateway("dashboard"); } }
                     Rectangle { }
@@ -797,8 +799,8 @@ export component Main inherits Window {
                 alignment: start;
                 spacing: 14px;
                 Toggle { text: "Unattended mode"; hint: "Agents run commands without asking first."; checked <=> root.unattended; toggled => { root.settings-changed(); } }
-                Toggle { text: "Watch for crashes"; hint: "Offer to hand a crashed program to your agent."; checked <=> root.crash-watch; toggled => { root.settings-changed(); } }
-                Toggle { text: "Start with Windows"; hint: "Starts hidden in the tray."; checked <=> root.autostart; toggled => { root.settings-changed(); } }
+                if !root.linux: Toggle { text: "Watch for crashes"; hint: "Offer to hand a crashed program to your agent."; checked <=> root.crash-watch; toggled => { root.settings-changed(); } }
+                Toggle { text: root.linux ? "Start when I sign in" : "Start with Windows"; hint: root.linux ? "Opens with your session." : "Starts hidden in the tray."; checked <=> root.autostart; toggled => { root.settings-changed(); } }
                 VerticalLayout {
                     spacing: 4px;
                     T { text: "Work folder"; }
@@ -818,7 +820,7 @@ export component Main inherits Window {
                     Rectangle { }
                 }
                 Dim { text: "Version " + root.version; }
-                Dim { text: "Win+Ctrl+Shift+A launch   Win+Ctrl+X open   Win+Ctrl+` console"; }
+                Dim { text: root.linux ? "Bind keys to: miniagent --launch, miniagent --console" : "Win+Ctrl+Shift+A launch   Win+Ctrl+X open   Win+Ctrl+` console"; wrap: word-wrap; }
             }
             }
             }

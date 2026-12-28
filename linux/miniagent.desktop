@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=MiniAgent
+Comment=Coding agent hub
+Exec=/usr/bin/miniagent
+Icon=miniagent
+Categories=Development;
+StartupWMClass=miniagent

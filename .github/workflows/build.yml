@@ -38,8 +38,31 @@ jobs:
           path: |
             MiniAgent-Setup.exe
             MiniAgent.exe
+  arch-package:
+    needs: build
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - run: pacman -Syu --noconfirm git rust fontconfig libxkbcommon wayland openssl
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: cargo test --locked
+      - name: Build package
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          useradd -m builder
+          chown -R builder .
+          cd linux
+          su builder -c "MINIAGENT_VERSION=$VERSION makepkg --nodeps"
+          mv miniagent-*.pkg.tar.zst ../miniagent-x86_64.pkg.tar.zst
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: arch
+          path: miniagent-x86_64.pkg.tar.zst
   release:
-    needs: [build]
+    needs: [build, arch-package]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -47,8 +70,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: MiniAgent
+          pattern: '{MiniAgent,arch}'
+          merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
-        run: gh release create "v$VERSION" MiniAgent-Setup.exe MiniAgent.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Version $VERSION"
+        run: gh release create "v$VERSION" MiniAgent-Setup.exe MiniAgent.exe miniagent-x86_64.pkg.tar.zst --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Version $VERSION"

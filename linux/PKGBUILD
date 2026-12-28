@@ -1,0 +1,23 @@
+pkgname=miniagent
+pkgver=${MINIAGENT_VERSION:-1.0.0}
+pkgrel=1
+pkgdesc="Coding agent hub"
+arch=(x86_64)
+url="https://github.com/asidius/MiniAgent"
+license=(custom)
+depends=(fontconfig libxkbcommon wayland openssl)
+makedepends=(cargo)
+optdepends=('zenity: folder picker' 'libnotify: notifications' 'xdg-utils: open links' 'nodejs: most agents' 'npm: most agents')
+options=(!debug !lto)
+
+build() {
+    cd "$startdir/.."
+    cargo build --release --locked
+}
+
+package() {
+    cd "$startdir/.."
+    install -Dm755 target/release/miniagent "$pkgdir/usr/bin/miniagent"
+    install -Dm644 linux/miniagent.desktop "$pkgdir/usr/share/applications/miniagent.desktop"
+    install -Dm644 assets/icon.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/miniagent.png"
+}

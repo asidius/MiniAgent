@@ -1,41 +1,68 @@
-# MiniAgent
+<p align="center"><img src="docs/banner.png" alt="MiniAgent" width="100%"></p>
 
-![MiniAgent home screen](docs/home.png)
+<p align="center"><b>One window for your coding agents, with Mini to look after it.</b><br>
+<sub>Windows 10/11 and Arch Linux. Inspired by Omarchy. Agents use your own accounts.</sub></p>
 
-Omarchy-style coding agent hub for Windows and Arch Linux.
+<p align="center">
+<a href="https://github.com/asidius/MiniAgent/releases/latest/download/MiniAgent-Setup.exe"><img src="docs/btn-windows.png" alt="Download for Windows" width="260"></a>
+&nbsp;
+<a href="https://github.com/asidius/MiniAgent/releases/latest/download/miniagent-x86_64.pkg.tar.zst"><img src="docs/btn-arch.png" alt="Download for Arch Linux" width="260"></a>
+</p>
 
-## Install
+<p align="center">
+<a href="#start">Get started</a> &nbsp;·&nbsp;
+<a href="#use">Using it</a> &nbsp;·&nbsp;
+<a href="#features">Features</a> &nbsp;·&nbsp;
+<a href="#more">Good to know</a>
+</p>
 
-### Windows
-Get `MiniAgent-Setup.exe` from [Releases](../../releases). It is unsigned, so SmartScreen will ask.
+<p align="center"><img src="docs/home.png" alt="MiniAgent home screen" width="100%"></p>
 
-Needs Windows 10 or 11. Windows Terminal recommended. Node.js is installed for you on the first agent install.
+<a name="start"></a>
+<p><img src="docs/h-start.png" alt="Get started" width="100%"></p>
 
-Updates: MiniAgent checks for a new release and installs it when you click **Update now**.
+**Windows**
 
-### Arch, CachyOS, Omarchy
-Download `miniagent-x86_64.pkg.tar.zst` from [Releases](../../releases), then:
+1. Run `MiniAgent-Setup.exe`. It is unsigned, so SmartScreen will ask.
+2. Open MiniAgent from the tray. Windows Terminal is recommended.
+
+Node.js is installed for you on the first agent install.
+
+**Arch, CachyOS, Omarchy**
 
 ```sh
 sudo pacman -U miniagent-x86_64.pkg.tar.zst
 ```
 
-Differences from Windows:
-- Tray icon needs a bar with a tray, such as Waybar. Without one, run `miniagent` again to reopen the window.
-- No crash watch or built-in hotkeys. Bind `miniagent --launch` and `miniagent --console` to keys. On Hyprland: `bind = SUPER SHIFT, A, exec, miniagent --launch`.
+Then open MiniAgent from the app launcher.
+
+- The tray icon needs a bar with a tray, such as Waybar. Without one, run `miniagent` again to reopen the window.
 - Agents open in `$TERMINAL` or the first terminal found. npm agents install into `~/.local`.
 
-Not yet confirmed on real hardware.
+> The Arch version is not yet confirmed on real hardware.
 
-## Chat
+**Updates:** MiniAgent checks for a new release. Click **Update now** to install it (Arch asks for your password).
+
+<a name="use"></a>
+<p><img src="docs/h-use.png" alt="Using it" width="100%"></p>
+
 Claude Code runs hidden and Mini shows the conversation, with Allow/Deny cards, past chats and a jump to the terminal. It uses your own Claude Code sign-in.
 
 The switch above the chat changes to Hermes, run hidden through `hermes acp`. It keeps its own model, memory and skills; set those up once in a terminal (`hermes setup`). Telegram and other messaging channels stay Hermes's own.
 
-## Look
-Paper on black, in the same dossier style as MiniNord: title plate, framed Claude / Hermes, folder and terminal boxes, `//` on what is chosen.
+**Shortcuts**
 
-## Features
+| Action | Windows | Linux command |
+|---|---|---|
+| Launch default agent | `Win+Ctrl+Shift+A` | `miniagent --launch` |
+| Open MiniAgent | `Win+Ctrl+X` | `miniagent` |
+| Agent console | ``Win+Ctrl+` `` | `miniagent --console` |
+
+On Linux, bind the commands yourself. Hyprland: `bind = SUPER SHIFT, A, exec, miniagent --launch`.
+
+<a name="features"></a>
+<p><img src="docs/h-features.png" alt="Features" width="100%"></p>
+
 | Omarchy | MiniAgent |
 |---|---|
 | Agent install and launch | 23 agents; 17 one-click via npm, the rest open their installer page |
@@ -43,25 +70,26 @@ Paper on black, in the same dossier style as MiniNord: title plate, framed Claud
 | Agents panel and limits | Claude and Codex 5-hour and weekly limits, Claude 7-day tokens, 95% warning |
 | Several subscriptions | Claude, Codex and Grok accounts |
 | Local models | Ollama, LM Studio or another machine; runs Claude Code, Codex, OpenCode, Qwen or Copilot on them |
-| Shared instructions and skills | `%USERPROFILE%\.agents\AGENTS.md`, copied to each agent |
-| Crash diagnosis | Watches the Application log, hands the crash to your agent |
-| Quake console | Windows Terminal drop-down |
-| Theme | Mini Vinyl Windows Terminal profile |
+| Shared instructions and skills | `.agents/AGENTS.md` in your user folder, copied to each agent |
+| Crash diagnosis | Windows: watches the Application log, hands the crash to your agent |
+| Quake console | Windows: Terminal drop-down. Linux: `miniagent --console` |
+| Theme | Windows: Mini Vinyl Terminal profile |
 | Make theme / app / game | Buttons under Settings > Usage |
 
 Not ported yet: voice (Omavoice), agent control of the desktop, theme preview studio, limits for other providers.
 
-## Hotkeys (Windows)
-- `Win+Ctrl+Shift+A` launch default agent
-- `Win+Ctrl+X` open MiniAgent
-- ``Win+Ctrl+` `` agent console
+<a name="more"></a>
+<p><img src="docs/h-more.png" alt="Good to know" width="100%"></p>
 
-## Safety
-Unlike Omarchy, agents **ask before acting** by default. Turn on *Unattended mode* in Settings to change that.
+**Safety:** unlike Omarchy, agents **ask before acting** by default. Turn on *Unattended mode* in Settings to change that.
 
-## Build
+<details>
+<summary><b>Build it yourself, and fonts</b></summary>
+
 `cargo test`, then `cargo build --release --target x86_64-pc-windows-gnu` for Windows, or `cd linux && makepkg -si` on Arch.
 
-## Fonts
+`tools/readme_art.py` draws the README graphics.
 
 JetBrains Mono, Playfair Display and a subset of Noto Serif CJK, all under the SIL Open Font License.
+
+</details>

@@ -253,6 +253,8 @@ export component Main inherits Window {
     in-out property <bool> unattended;
     in-out property <bool> crash-watch;
     in-out property <bool> audit;
+    in property <bool> has-password;
+    property <string> purging;
     in-out property <bool> autostart;
     in property <bool> linux;
     no-frame: root.linux;
@@ -330,6 +332,8 @@ export component Main inherits Window {
     callback edit-instructions();
     callback view-audit();
     callback setup-audit();
+    callback set-password(string);
+    callback purge(string);
     callback sync();
     callback get(string);
     callback diagnose();
@@ -800,15 +804,31 @@ export component Main inherits Window {
 
             if root.tab == 4: VerticalLayout {
                 alignment: start;
-                spacing: 14px;
+                spacing: 10px;
                 Toggle { text: "Unattended mode"; hint: "Agents run commands without asking first."; checked <=> root.unattended; toggled => { root.settings-changed(); } }
                 if !root.linux: Toggle { text: "Watch for crashes"; hint: "Offer to hand a crashed program to your agent."; checked <=> root.crash-watch; toggled => { root.settings-changed(); } }
                 Toggle { text: root.linux ? "Start when I sign in" : "Start with Windows"; hint: "Starts hidden in the tray."; checked <=> root.autostart; toggled => { root.settings-changed(); } }
-                Toggle { text: "Audit log"; hint: "Record everything said to and by agents. May contain secrets."; checked <=> root.audit; toggled => { root.settings-changed(); } }
+                if !root.has-password: HorizontalLayout {
+                    spacing: 8px;
+                    secret := LineEdit { placeholder-text: "New log password (8 or more)"; input-type: password; horizontal-stretch: 1; }
+                    Btn { text: "Set password"; clicked => { root.set-password(secret.text); secret.text = ""; } }
+                }
+                Toggle { text: "Audit log"; hint: "Encrypted record of what agents are told and say."; checked <=> root.audit; toggled => { root.settings-changed(); } }
                 HorizontalLayout {
                     spacing: 8px;
                     Btn { text: "View audit log"; clicked => { root.view-audit(); } }
                     Btn { text: "Set up system logging"; clicked => { root.setup-audit(); } }
+                    Rectangle { }
+                }
+                // Deleting takes two clicks.
+                HorizontalLayout {
+                    spacing: 8px;
+                    for item in [{ id: "old", name: "Delete over 7 days" }, { id: "all", name: "Delete all logs" }, { id: "system", name: "Delete system log" }]: Btn {
+                        text: root.purging == item.id ? "Confirm delete" : item.name;
+                        clicked => {
+                            if (root.purging == item.id) { root.purging = ""; root.purge(item.id); } else { root.purging = item.id; }
+                        }
+                    }
                     Rectangle { }
                 }
                 VerticalLayout {

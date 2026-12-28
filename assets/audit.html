@@ -32,7 +32,10 @@ summary span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsi
 pre{margin:0;padding:10px;border-top:1px solid #e4e0d824;white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.6 MiniMono,monospace;background:#101010}
 mark{background:#e0b866;color:#121212}
 @media(max-width:800px){body{grid-template-columns:1fr;height:auto}.art,.barcode,.kana,.watermark{display:none}summary{grid-template-columns:1fr 1fr}.bar{flex-wrap:wrap}}
+#gate{position:fixed;inset:0;z-index:2;margin:auto;width:280px;height:max-content;display:flex;flex-direction:column;gap:10px;text-align:center}
+:has(>#gate)>aside,:has(>#gate)>section{visibility:hidden}
 </style>
+<form id="gate"><b>Audit log is locked</b><input id="pw" type="password" aria-label="Log password" placeholder="Log password" autofocus required><button>Unlock</button><span id="err" class="warn"></span></form>
 <aside>
 <div class="logo"><img alt="" src="data:image/png;base64,__MARK__"><div><b>Mini</b><small>//AUDIT_</small></div></div>
 <h2><i>01</i>SOURCES</h2><div id="src"></div>
@@ -49,12 +52,27 @@ mark{background:#e0b866;color:#121212}
 <script type="application/json" id="data">__DATA__</script>
 <script>
 const D=JSON.parse(document.getElementById('data').textContent),$=id=>document.getElementById(id);
-const R=D.rows.sort((x,y)=>y.t-x.t);R.forEach(r=>r.s=(r.src+' '+r.kind+' '+r.text+' '+r.raw).toLowerCase());
+const bytes=b=>Uint8Array.from(atob(b),c=>c.charCodeAt(0)),C=crypto.subtle,curve={name:'ECDH',namedCurve:'P-256'};
+let R=[];
+async function unlock(password){const k=D.key;
+const base=await C.importKey('raw',new TextEncoder().encode(password),'PBKDF2',false,['deriveKey']);
+const lock=await C.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:bytes(k.salt),iterations:k.rounds},base,{name:'AES-GCM',length:256},false,['decrypt']);
+const jwk=JSON.parse(new TextDecoder().decode(await C.decrypt({name:'AES-GCM',iv:bytes(k.iv)},lock,bytes(k.locked))));
+const mine=await C.importKey('jwk',jwk,curve,false,['deriveBits']);
+const keys=new Map(),keyFor=e=>{if(!keys.has(e))keys.set(e,(async()=>{const theirs=await C.importKey('raw',bytes(e),curve,false,[]);
+const shared=await C.deriveBits({name:'ECDH',public:theirs},mine,256);return C.importKey('raw',await C.digest('SHA-256',shared),'AES-GCM',false,['decrypt'])})());return keys.get(e)};
+const open=async r=>{try{const v=JSON.parse(new TextDecoder().decode(await C.decrypt({name:'AES-GCM',iv:bytes(r.n)},await keyFor(r.e),bytes(r.c))));
+return v.way?{t:v.t,src:v.agent,kind:v.way,text:v.line.slice(0,300),raw:v.line}:v}catch{return null}};
+const all=await Promise.all(D.records.map(open));R=all.filter(Boolean).sort((x,y)=>y.t-x.t);
+if(R.length<all.length)D.notes.push(`${all.length-R.length} entries could not be opened`);
+R.forEach(r=>r.s=(r.src+' '+r.kind+' '+r.text+' '+r.raw).toLowerCase())}
 const off=new Set();let limit=300,shown=[];
+function start(){
 for(const s of [...new Set(R.map(r=>r.src))]){const b=document.createElement('button');b.className='chip';b.ariaPressed=true;b.textContent=s;
 b.onclick=()=>{off.has(s)?off.delete(s):off.add(s);b.ariaPressed=!off.has(s);draw(true)};$('src').append(b)}
 for(const k of [...new Set(R.map(r=>r.kind))].sort())$('k').add(new Option(k,k));
 $('notes').textContent=D.notes.join(' | ');
+draw(true)}
 function mark(el,text,words){const low=text.toLowerCase();let i=0;while(i<text.length){let at=-1,len=0;for(const w of words){const p=low.indexOf(w,i);if(p>=0&&(at<0||p<at)){at=p;len=w.length}}
 if(at<0)break;el.append(text.slice(i,at));const m=document.createElement('mark');m.textContent=text.slice(at,at+len);el.append(m);i=at+len}el.append(text.slice(i))}
 function draw(reset){if(reset)limit=300;const words=$('q').value.toLowerCase().split(/\s+/).filter(Boolean),k=$('k').value,
@@ -67,6 +85,8 @@ $('n').textContent=`${shown.length} of ${R.length} entries`;$('more').hidden=sho
 for(const id of ['q','k','a','b'])$(id).oninput=()=>draw(true);
 $('x').onclick=()=>{for(const id of ['q','k','a','b'])$(id).value='';off.clear();document.querySelectorAll('.chip').forEach(c=>c.ariaPressed=true);draw(true)};
 $('more').onclick=()=>{limit+=300;draw()};
-$('dl').onclick=()=>{const u=URL.createObjectURL(new Blob([shown.map(({s,...r})=>JSON.stringify(r)).join('\n')])),l=document.createElement('a');l.href=u;l.download='audit.jsonl';l.click();URL.revokeObjectURL(u)};
-draw(true);
+$('dl').onclick=()=>{if(!confirm('The exported file is NOT password protected. Export?'))return;const u=URL.createObjectURL(new Blob([shown.map(({s,...r})=>JSON.stringify(r)).join('\n')])),l=document.createElement('a');l.href=u;l.download='audit.jsonl';l.click();URL.revokeObjectURL(u)};
+$('gate').onsubmit=async e=>{e.preventDefault();$('err').textContent='Opening...';
+try{await unlock($('pw').value)}catch{$('err').textContent='Wrong password.';return}
+$('pw').value='';$('gate').remove();start()};
 </script>

@@ -1,13 +1,105 @@
 //! Audit log: what MiniAgent sends and receives, Hermes's own history, and the
 //! operating system's record of programs and connections, shown on one page.
-use crate::{config, hermes, sys};
+use crate::{config, hermes, sys, vault};
 use serde_json::{json, Value};
-use std::{fs, io::Write, path::PathBuf, process::Command, sync::atomic::{AtomicBool, Ordering}, time::{SystemTime, UNIX_EPOCH}};
+use std::{fs, io::Write, path::PathBuf, process::Command, sync::atomic::{AtomicBool, Ordering}, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
 
 static ON: AtomicBool = AtomicBool::new(false);
 const DAY: u64 = 86_400;
 /// Newest entries kept per source, so the page stays quick.
 const CAP: usize = 20_000;
+
+static SEALER: Mutex<Option<vault::Sealer>> = Mutex::new(None);
+
+fn key() -> Option<Value> {
+    serde_json::from_str(&fs::read_to_string(dir().join("key.json")).ok()?).ok()
+}
+
+pub fn has_password() -> bool {
+    key().is_some()
+}
+
+fn day_files() -> Vec<(u64, PathBuf)> {
+    let Ok(rd) = fs::read_dir(dir()) else { return vec![] };
+    let mut files: Vec<(u64, PathBuf)> = rd.flatten()
+        .filter_map(|e| Some((e.path().file_name()?.to_str()?.strip_suffix(".jsonl")?.parse().ok()?, e.path())))
+        .collect();
+    files.sort();
+    files
+}
+
+fn save(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    private(fs::OpenOptions::new().create(true).write(true).truncate(true)).open(path)?.write_all(text.as_bytes())
+}
+
+/// Set the password that opens the logs. Records written before there was one are masked and sealed.
+pub fn set_password(password: &str) -> Result<String, String> {
+    if password.chars().count() < 8 {
+        return Err("Use at least 8 characters.".into());
+    }
+    if has_password() {
+        return Err("A password is already set. Delete all MiniAgent logs to start again.".into());
+    }
+    let key = vault::create(password);
+    let sealer = vault::Sealer::new(&key).ok_or("Could not make the key.")?;
+    let failed = |e: std::io::Error| format!("Could not protect the logs ({e}).");
+    fs::create_dir_all(dir()).map_err(failed)?;
+    for (_, path) in day_files() {
+        let old = fs::read_to_string(&path).map_err(failed)?;
+        let new: String = old.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter(|v| v["line"].is_string())
+            .map(|mut v| {
+                v["line"] = vault::mask(v["line"].as_str().unwrap_or_default()).into();
+                sealer.seal(&v.to_string()).to_string() + "\n"
+            })
+            .collect();
+        save(&path, &new).map_err(failed)?;
+    }
+    let _ = fs::remove_file(dir().join("audit.html"));
+    save(&dir().join("key.json"), &key.to_string()).map_err(failed)?;
+    *SEALER.lock().unwrap() = Some(sealer);
+    Ok("Password set. It cannot be recovered, so keep it safe.".into())
+}
+
+/// Delete MiniAgent's own logs. `days` keeps that many recent days; None removes all and the password.
+pub fn purge(days: Option<u64>) -> Result<String, String> {
+    let today = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() / DAY).unwrap_or(0);
+    let mut doomed: Vec<PathBuf> = day_files().into_iter()
+        .filter(|(day, _)| days.is_none_or(|keep| day + keep <= today))
+        .map(|f| f.1)
+        .collect();
+    // The page holds copies of everything, so it always goes.
+    doomed.extend([dir().join("audit.html"), dir().join("hermes-export.tmp")]);
+    if days.is_none() {
+        doomed.push(dir().join("key.json"));
+        *SEALER.lock().unwrap() = None;
+    }
+    for path in doomed {
+        match fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("Could not delete {} ({e}).", path.display())),
+            _ => {}
+        }
+    }
+    Ok(match days {
+        Some(d) => format!("Deleted MiniAgent logs older than {d} days."),
+        None => "Deleted all MiniAgent logs and the password.".into(),
+    })
+}
+
+/// Empty the operating system's log. Asks for administrator rights.
+pub fn purge_system() -> Result<String, String> {
+    let _ = fs::remove_file(dir().join("audit.html"));
+    if !cfg!(windows) {
+        sys::terminal("sudo sh -c 'rm -f /var/log/audit/audit.log.*; : > /var/log/audit/audit.log' && echo 'System log emptied.'", &config::home(), false)?;
+        return Ok("Enter your password in that window.".into());
+    }
+    let inner = crate::agents::encode("wevtutil cl Microsoft-Windows-Sysmon/Operational");
+    let mut c = Command::new("powershell");
+    c.args(["-NoProfile", "-Command", &format!("Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList '-EncodedCommand','{inner}'")]);
+    hide(&mut c);
+    c.spawn().map_err(|e| format!("Could not clear the system log ({e})."))?;
+    Ok("Accept the administrator prompt.".into())
+}
 
 pub fn enable(on: bool) {
     ON.store(on, Ordering::Relaxed);
@@ -30,7 +122,14 @@ pub fn note(agent: &str, way: &str, line: &str) {
         return;
     }
     let ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-    let entry = json!({"t": ms, "agent": agent, "way": way, "line": line}).to_string() + "\n";
+    let mut sealer = SEALER.lock().unwrap();
+    if sealer.is_none() {
+        *sealer = key().as_ref().and_then(vault::Sealer::new);
+    }
+    // Without a password nothing is written.
+    let Some(sealer) = sealer.as_ref() else { return };
+    let entry = json!({"t": ms, "agent": agent, "way": way, "line": vault::mask(line)}).to_string();
+    let entry = sealer.seal(&entry).to_string() + "\n";
     let _ = fs::create_dir_all(dir());
     let file = dir().join(format!("{}.jsonl", ms / 1000 / DAY));
     if let Ok(mut f) = private(fs::OpenOptions::new().create(true).append(true)).open(file) {
@@ -40,27 +139,16 @@ pub fn note(agent: &str, way: &str, line: &str) {
 }
 
 fn row(t: u64, src: &str, kind: &str, text: &str, raw: String) -> Value {
-    let short: String = text.chars().take(300).collect();
-    json!({"t": t, "src": src, "kind": kind, "text": short, "raw": raw})
+    let short: String = vault::mask(text).chars().take(300).collect();
+    json!({"t": t, "src": src, "kind": kind, "text": short, "raw": vault::mask(&raw)})
 }
 
-fn app_rows() -> Vec<Value> {
-    let Ok(rd) = fs::read_dir(dir()) else { return vec![] };
-    let mut files: Vec<(u64, PathBuf)> = rd.flatten()
-        .filter_map(|e| Some((e.path().file_name()?.to_str()?.strip_suffix(".jsonl")?.parse().ok()?, e.path())))
-        .collect();
-    files.sort();
+/// The sealed records of the last 7 days that have any.
+fn app_records() -> Vec<Value> {
     let mut out = Vec::new();
-    // The last 7 days that have entries.
-    for (_, path) in files.iter().rev().take(7) {
-        for l in fs::read_to_string(path).unwrap_or_default().lines().rev() {
-            let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
-            let line = v["line"].as_str().unwrap_or_default();
-            let way = v["way"].as_str().unwrap_or_default();
-            out.push(row(v["t"].as_u64().unwrap_or(0), v["agent"].as_str().unwrap_or("MiniAgent"), way, line, line.to_string()));
-            if out.len() >= CAP {
-                return out;
-            }
+    for (_, path) in day_files().iter().rev().take(7) {
+        for l in fs::read_to_string(path).unwrap_or_default().lines().rev().take(CAP - out.len()) {
+            out.extend(serde_json::from_str::<Value>(l).ok().filter(|v| v["c"].is_string()));
         }
     }
     out
@@ -222,24 +310,22 @@ fn page(data: &str) -> String {
     page.replace("__DATA__", data)
 }
 
-/// Build the page and open it.
+/// Build the page and open it. Everything in it is sealed until the password is typed there.
 pub fn view() -> Result<String, String> {
-    let mut rows = app_rows();
+    let key = key().ok_or("Set a log password in Settings first.")?;
+    let sealer = vault::Sealer::new(&key).ok_or("The log key is damaged. Delete all MiniAgent logs.")?;
+    let mut records = app_records();
     let mut notes = Vec::new();
     for more in [hermes_rows(), system_rows()] {
         match more {
-            Ok(r) => rows.extend(r),
+            Ok(rows) => records.extend(rows.iter().map(|r| sealer.seal(&r.to_string()))),
             Err(e) => notes.push(e),
         }
     }
-    // "<" is escaped so nothing logged can close the data block and run.
-    let data = json!({"rows": rows, "notes": notes}).to_string().replace('<', "\\u003c");
-    let page = page(&data);
+    let data = json!({"key": key, "records": records, "notes": notes}).to_string().replace('<', "\\u003c");
     fs::create_dir_all(dir()).map_err(|e| e.to_string())?;
     let file = dir().join("audit.html");
-    private(fs::OpenOptions::new().create(true).write(true).truncate(true)).open(&file)
-        .and_then(|mut f| f.write_all(page.as_bytes()))
-        .map_err(|e| format!("Could not write the page ({e})."))?;
+    save(&file, &page(&data)).map_err(|e| format!("Could not write the page ({e})."))?;
     sys::open(&file.to_string_lossy());
     Ok(if notes.is_empty() { "Audit log opened.".into() } else { notes.join(" ") })
 }
@@ -295,7 +381,12 @@ mod tests {
     fn page_is_self_contained() {
         let p = page("{\"rows\":[{\"t\":1,\"src\":\"System\",\"kind\":\"network\",\"text\":\"__MONO__\",\"raw\":\"x\"}],\"notes\":[]}");
         assert!(p.contains("\"__MONO__\"") && !p.contains("base64,__"));
-        std::fs::write(std::env::temp_dir().join("mini-audit-page.html"), p).unwrap();
+        let key = vault::create("correct horse");
+        let sealer = vault::Sealer::new(&key).unwrap();
+        let records = [sealer.seal(r#"{"t":2,"src":"System","kind":"network","text":"a -> b:443","raw":"x"}"#),
+            sealer.seal(r#"{"t":1,"agent":"Claude Code","way":"sent","line":"hello there"}"#)];
+        let data = json!({"key": key, "records": records, "notes": []}).to_string();
+        std::fs::write(std::env::temp_dir().join("mini-audit-page.html"), page(&data)).unwrap();
     }
 
     #[test]

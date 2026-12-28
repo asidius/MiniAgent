@@ -11,6 +11,10 @@ base64 = "0.22"
 sha2 = "0.10"
 ureq = { version = "2", default-features = false, features = ["native-tls", "json"] }
 native-tls = "0.2"
+regex = "1"
+p256 = { version = "0.13", features = ["ecdh", "jwk"] }
+aes-gcm = "0.10"
+pbkdf2 = "0.12"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

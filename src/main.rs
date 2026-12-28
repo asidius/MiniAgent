@@ -12,6 +12,7 @@ mod sys;
 mod linux;
 mod update;
 mod usage;
+mod vault;
 
 use config::{Account, Config};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -405,6 +406,7 @@ fn main() {
         ui.set_unattended(s.cfg.unattended);
         audit::enable(s.cfg.audit);
         ui.set_audit(s.cfg.audit);
+        ui.set_has_password(audit::has_password());
         ui.set_crash_watch(s.cfg.crash_watch);
         ui.set_autostart(sys::autostart());
         ui.set_version(update::VERSION.into());
@@ -714,6 +716,10 @@ fn main() {
     });
     on!(on_settings_changed, |ui, s| {
         s.cfg.unattended = ui.get_unattended();
+        if ui.get_audit() && !audit::has_password() {
+            ui.set_audit(false);
+            say(&ui, MOOD_WORRIED, "Set a log password first.");
+        }
         s.cfg.audit = ui.get_audit();
         audit::enable(s.cfg.audit);
         s.cfg.crash_watch = ui.get_crash_watch();
@@ -736,6 +742,26 @@ fn main() {
         say(&ui, MOOD_OK, "Collecting logs...");
         let tx = audited.clone();
         std::thread::spawn(move || tx.send(Done::Audit(audit::view())));
+    });
+    on!(on_set_password, |ui, s, password| {
+        let _ = &s;
+        report(&ui, audit::set_password(&password));
+        ui.set_has_password(audit::has_password());
+    });
+    on!(on_purge, |ui, s, what| {
+        let r = match what.as_str() {
+            "old" => audit::purge(Some(7)),
+            "system" => audit::purge_system(),
+            _ => audit::purge(None),
+        };
+        if what == "all" && r.is_ok() {
+            s.cfg.audit = false;
+            s.cfg.save();
+            ui.set_audit(false);
+            audit::enable(false);
+        }
+        ui.set_has_password(audit::has_password());
+        report(&ui, r);
     });
     on!(on_setup_audit, |ui, s| {
         let _ = &s;

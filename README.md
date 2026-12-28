@@ -92,7 +92,9 @@ Not ported yet: voice (Omavoice), agent control of the desktop, theme preview st
 
 Settings, then **Audit log** records what MiniAgent sends to and receives from agents. **View audit log** opens one searchable page with that record, Hermes's own history (terminal, gateway, scheduled jobs) and the system log. **Set up system logging** records programs started and network connections: built-in Sysmon on Windows 11 (also DNS lookups), auditd on Linux.
 
-Limits: nothing inside Docker or WSL is seen by the system log, and Sysmon or auditd record all your programs, not only agents. Files under MiniAgent's folder and Hermes history can be edited by anything running as you; the system log needs administrator rights to change. Logs can contain secrets.
+A log password is required. MiniAgent's log and the log page are encrypted; the password is typed in the page and cannot be recovered. Passwords, keys and tokens are masked by pattern, which can miss some. The delete buttons remove MiniAgent's logs or the system log.
+
+Limits: nothing inside Docker or WSL is seen by the system log, and Sysmon or auditd record all your programs, not only agents. The system log and Hermes's own history are not encrypted or masked. Files under MiniAgent's folder and Hermes history can be changed by anything running as you. Exports from the page are plain text.
 
 `tools/readme_art.py` draws the README graphics.
 

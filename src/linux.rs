@@ -1,6 +1,46 @@
 //! The Linux side: terminals, pickers, autostart and one running copy.
 use crate::sys::Event;
-use std::{io::{Read, Write}, os::unix::net::{UnixListener, UnixStream}, path::{Path, PathBuf}, process::{Command, Stdio}};
+use ksni::blocking::TrayMethods;
+use std::{io::{Read, Write}, os::unix::net::{UnixListener, UnixStream}, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{atomic::{AtomicBool, Ordering}, Arc}};
+
+static TRAY: AtomicBool = AtomicBool::new(false);
+
+/// Is there a tray to hide to?
+pub fn has_tray() -> bool {
+    TRAY.load(Ordering::Relaxed)
+}
+
+type Handler = Arc<dyn Fn(Event) + Send + Sync>;
+
+struct Tray(Handler);
+
+impl ksni::Tray for Tray {
+    fn id(&self) -> String {
+        "miniagent".into()
+    }
+    fn title(&self) -> String {
+        "MiniAgent".into()
+    }
+    fn icon_name(&self) -> String {
+        "miniagent".into()
+    }
+    fn activate(&mut self, _: i32, _: i32) {
+        (self.0)(Event::Show);
+    }
+    fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
+        fn item(label: &str, e: fn() -> Event) -> ksni::MenuItem<Tray> {
+            ksni::menu::StandardItem { label: label.into(), activate: Box::new(move |t: &mut Tray| (t.0)(e())), ..Default::default() }.into()
+        }
+        vec![
+            item("Open MiniAgent", || Event::Show),
+            item("Launch default agent", || Event::Launch),
+            item("Agent console", || Event::Console),
+            item("Refresh usage", || Event::Refresh),
+            ksni::MenuItem::Separator,
+            item("Quit", || Event::Quit),
+        ]
+    }
+}
 
 fn found(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
@@ -56,7 +96,6 @@ pub fn autostart() -> bool {
     entry().is_file()
 }
 
-/// Without a tray there is nowhere to hide to, so it opens with its window.
 pub fn set_autostart(on: bool) {
     let file = entry();
     if !on {
@@ -65,7 +104,7 @@ pub fn set_autostart(on: bool) {
     }
     let (Ok(exe), Some(dir)) = (std::env::current_exe(), file.parent()) else { return };
     let _ = std::fs::create_dir_all(dir);
-    let _ = std::fs::write(&file, format!("[Desktop Entry]\nType=Application\nName=MiniAgent\nExec=\"{}\"\n", exe.display()));
+    let _ = std::fs::write(&file, format!("[Desktop Entry]\nType=Application\nName=MiniAgent\nExec=\"{}\" --hidden\n", exe.display()));
 }
 
 fn socket() -> PathBuf {
@@ -86,7 +125,10 @@ pub fn release() {
     let _ = std::fs::remove_file(socket());
 }
 
-pub fn events(handler: impl Fn(Event) + Send + 'static) {
+pub fn events(handler: impl Fn(Event) + Send + Sync + 'static) {
+    let handler: Handler = Arc::new(handler);
+    // The handle is not needed: the tray lives as long as the app.
+    TRAY.store(Tray(handler.clone()).assume_sni_available(true).spawn().is_ok(), Ordering::Relaxed);
     let path = socket();
     let _ = std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")));
     let _ = std::fs::remove_file(&path);

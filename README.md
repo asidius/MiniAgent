@@ -21,9 +21,9 @@ sudo pacman -U miniagent-x86_64.pkg.tar.zst
 ```
 
 Differences from Windows:
-- No tray, crash watch or built-in hotkeys. Bind `miniagent --launch` and `miniagent --console` to keys. On Hyprland: `bind = SUPER SHIFT, A, exec, miniagent --launch`.
+- Tray icon needs a bar with a tray, such as Waybar. Without one, run `miniagent` again to reopen the window.
+- No crash watch or built-in hotkeys. Bind `miniagent --launch` and `miniagent --console` to keys. On Hyprland: `bind = SUPER SHIFT, A, exec, miniagent --launch`.
 - Agents open in `$TERMINAL` or the first terminal found. npm agents install into `~/.local`.
-- The folder picker needs `zenity` or `kdialog`.
 
 Not yet confirmed on real hardware.
 

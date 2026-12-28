@@ -5,9 +5,9 @@ pkgdesc="Coding agent hub"
 arch=(x86_64)
 url="https://github.com/asidius/MiniAgent"
 license=(custom)
-depends=(fontconfig libxkbcommon wayland openssl)
+depends=(fontconfig libxkbcommon wayland openssl polkit zenity libnotify xdg-utils)
 makedepends=(cargo)
-optdepends=('zenity: folder picker' 'libnotify: notifications' 'xdg-utils: open links' 'nodejs: most agents' 'npm: most agents')
+optdepends=('nodejs: most agents' 'npm: most agents')
 options=(!debug !lto)
 
 build() {

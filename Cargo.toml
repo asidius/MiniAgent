@@ -14,6 +14,7 @@ native-tls = "0.2"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.59"

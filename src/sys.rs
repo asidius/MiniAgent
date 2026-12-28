@@ -107,6 +107,14 @@ pub fn terminal_profile() {
 #[cfg(windows)]
 pub use win::{autostart, events, first_instance, notify, set_autostart};
 
+/// Does closing the window leave the app running?
+pub fn stays_in_tray() -> bool {
+    #[cfg(windows)]
+    return true;
+    #[cfg(not(windows))]
+    crate::linux::has_tray()
+}
+
 #[cfg(not(windows))]
 pub use crate::linux::{autostart, events, first_instance, notify, set_autostart};
 

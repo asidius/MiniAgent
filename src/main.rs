@@ -925,9 +925,9 @@ fn main() {
         });
     }
 
-    // Closing hides to the tray on Windows.
+    // Closing hides to the tray.
     ui.window().on_close_requested(|| {
-        if !cfg!(windows) {
+        if !sys::stays_in_tray() {
             let _ = slint::quit_event_loop();
         }
         slint::CloseRequestResponse::HideWindow
@@ -978,7 +978,7 @@ fn main() {
     });
     let weak = ui.as_weak();
     ui.on_close_window(move || {
-        if !cfg!(windows) {
+        if !sys::stays_in_tray() {
             let _ = slint::quit_event_loop();
         }
         if let Some(ui) = weak.upgrade() {

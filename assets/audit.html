@@ -1,28 +1,51 @@
 <!doctype html><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>MiniAgent audit log</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#101010;color:#e4e0d8;font:13px/1.5 system-ui,sans-serif}
-header{position:sticky;top:0;background:#171717;padding:12px 16px;border-bottom:1px solid #333}
-h1{font-size:16px;margin:0 0 8px}.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-input,select,button{background:#272727;color:inherit;border:1px solid #3a3a37;border-radius:6px;padding:6px 10px;font:inherit}
-#q{flex:1;min-width:200px}button{cursor:pointer}.chip[aria-pressed=false]{opacity:.4}
-.dim{color:#98958e}.warn{color:#e0b866}main{padding:8px 16px}
-details{border:1px solid #2a2a2a;border-radius:6px;margin:4px 0;background:#1b1b1b}
-summary{display:grid;grid-template-columns:165px 120px 75px minmax(0,1fr);gap:8px;padding:6px 10px;cursor:pointer}
+@font-face{font-family:MiniMono;src:url(data:font/ttf;base64,__MONO__)}
+@font-face{font-family:MiniMono;font-weight:700;src:url(data:font/ttf;base64,__BOLD__)}
+@font-face{font-family:MiniDisplay;src:url(data:font/ttf;base64,__SERIF__)}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:#101010 url(data:image/png;base64,__GRAIN__);color:#e4e0d8;font:12px/1.5 MiniMono,monospace;display:grid;grid-template-columns:220px minmax(0,1fr);height:100vh;color-scheme:dark}
+aside{background:#171717 url(data:image/png;base64,__GRAIN__);padding:12px;display:flex;flex-direction:column;gap:10px;overflow-y:auto}
+.logo{position:relative;border:1px solid #e4e0d824;height:54px;padding:9px;display:flex;gap:8px;flex:none}
+.logo img{width:32px;height:32px}.logo b{font:23px/22px MiniDisplay,serif}.logo small{display:block;color:#98958e;font-size:9px;line-height:12px;letter-spacing:2px}
+.logo:before,.logo:after{content:"";position:absolute;width:7px;height:7px;border:solid #98958e}.logo:before{left:-1px;top:-1px;border-width:1px 0 0 1px}.logo:after{right:-1px;bottom:-1px;border-width:0 1px 1px 0}
+h2{display:flex;align-items:center;gap:8px;margin:4px 0 0;font:400 9px MiniMono,monospace;letter-spacing:2px;color:#98958e}h2 i{font-style:normal;opacity:.6;letter-spacing:0}h2:after{content:"";flex:1;height:1px;background:#e4e0d824}
+input,select,button{background:#1b1b1b;color:inherit;border:1px solid #e4e0d824;border-radius:3px;padding:6px 10px;font:inherit;min-width:0}
+button{cursor:pointer}button:hover{background:#272727}
+input:focus,select:focus,button:focus-visible{outline:1px solid #e4e0d899}
+.chip{text-align:left;background:#e4e0d8;color:#121212;font-weight:700}.chip:before{content:"// "}.chip:hover{background:#fff}
+.chip[aria-pressed=false]{background:transparent;color:#98958e;font-weight:400}.chip[aria-pressed=false]:before{content:""}
+#src{display:flex;flex-direction:column;gap:4px}label{color:#98958e;font-size:9px;letter-spacing:2px;display:flex;flex-direction:column;gap:3px}
+.art{flex:1;min-height:0;background:#5a5a5a;-webkit-mask:url(data:image/png;base64,__ART__) center bottom/contain no-repeat;mask:url(data:image/png;base64,__ART__) center bottom/contain no-repeat}
+.barcode{height:10px;flex:none;width:140px;opacity:.55;background:repeating-linear-gradient(90deg,#98958e 0 2px,transparent 2px 5px,#98958e 5px 6px,transparent 6px 10px,#98958e 10px 13px,transparent 13px 15px,#98958e 15px 16px,transparent 16px 20px)}
+section{position:relative;display:flex;flex-direction:column;min-height:0;padding:14px 34px 14px 14px;gap:10px}
+.watermark{position:absolute;right:30px;top:-40px;font:190px MiniDisplay,serif;color:#e4e0d808;pointer-events:none;user-select:none}
+.kana{position:absolute;right:10px;top:64px;writing-mode:vertical-rl;color:#5a5a5a;letter-spacing:4px}
+.title{display:flex;align-items:baseline;gap:14px}h1{font:30px MiniDisplay,serif;margin:0}.title small{color:#98958e;font-size:9px;letter-spacing:2px}
+.bar{display:flex;gap:8px;position:relative}#q{flex:1;padding:8px 12px}
+.dim{color:#98958e}.warn{color:#e0b866}main{overflow-y:auto;flex:1;position:relative}
+details{border:1px solid #e4e0d824;border-radius:3px;margin-bottom:4px;background:#1b1b1b}details[open]{background:#2b2b29;border-color:#e4e0d899}
+summary{display:grid;grid-template-columns:175px 110px 65px minmax(0,1fr);gap:10px;padding:7px 10px;cursor:pointer;list-style:none}summary:hover{background:#272727}
 summary span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-pre{margin:0;padding:10px;border-top:1px solid #2a2a2a;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+pre{margin:0;padding:10px;border-top:1px solid #e4e0d824;white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.6 MiniMono,monospace;background:#101010}
 mark{background:#e0b866;color:#121212}
-@media(max-width:700px){summary{grid-template-columns:1fr 1fr}}
+@media(max-width:800px){body{grid-template-columns:1fr;height:auto}.art,.barcode,.kana,.watermark{display:none}summary{grid-template-columns:1fr 1fr}.bar{flex-wrap:wrap}}
 </style>
-<header><h1>Audit log</h1>
-<div class="bar"><input id="q" type="search" placeholder="Search everything (words must all match)">
-<select id="k"><option value="">All types</option></select>
-<label>From <input id="a" type="datetime-local"></label><label>To <input id="b" type="datetime-local"></label>
-<button id="x">Clear</button><button id="dl">Export shown</button></div>
-<div class="bar" id="src" style="margin-top:8px"></div>
-<div class="dim" id="n" style="margin-top:6px"></div><div class="warn" id="notes"></div></header>
-<main id="list"></main><p style="text-align:center"><button id="more">Show more</button></p>
+<aside>
+<div class="logo"><img alt="" src="data:image/png;base64,__MARK__"><div><b>Mini</b><small>//AUDIT_</small></div></div>
+<h2><i>01</i>SOURCES</h2><div id="src"></div>
+<h2><i>02</i>FILTER</h2><select id="k" aria-label="Type"><option value="">All types</option></select>
+<label>FROM<input id="a" type="datetime-local"></label><label>TO<input id="b" type="datetime-local"></label>
+<button id="x">Clear filters</button>
+<div class="art"></div><div class="barcode"></div>
+</aside>
+<section><div class="watermark">LOG</div><div class="kana">ミニエージェント</div>
+<div class="title"><h1>Audit log</h1><small id="n"></small></div>
+<div class="bar"><input id="q" type="search" aria-label="Search" placeholder="Search everything..."><button id="dl">Export shown</button></div>
+<div class="warn" id="notes"></div>
+<main><div id="list"></div><div style="text-align:center"><button id="more">Show more</button></div></main></section>
 <script type="application/json" id="data">__DATA__</script>
 <script>
 const D=JSON.parse(document.getElementById('data').textContent),$=id=>document.getElementById(id);

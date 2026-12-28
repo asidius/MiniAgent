@@ -206,6 +206,22 @@ fn system_rows() -> Result<Vec<Value>, String> {
     Ok(rows)
 }
 
+/// The page in the app's own fonts and art, all inside the one file.
+fn page(data: &str) -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let assets: [(&str, &[u8]); 6] = [
+        ("__MONO__", include_bytes!("../assets/JetBrainsMono-Regular.ttf")),
+        ("__BOLD__", include_bytes!("../assets/JetBrainsMono-Bold.ttf")),
+        ("__SERIF__", include_bytes!("../assets/PlayfairDisplay-Black.ttf")),
+        ("__GRAIN__", include_bytes!("../assets/grain.png")),
+        ("__MARK__", include_bytes!("../assets/mark.png")),
+        ("__ART__", include_bytes!("../assets/art/reader.png")),
+    ];
+    let page = assets.iter().fold(include_str!("../assets/audit.html").to_string(), |p, (name, bytes)| p.replace(name, &STANDARD.encode(bytes)));
+    // Logged text goes in last, so it is never treated as a placeholder.
+    page.replace("__DATA__", data)
+}
+
 /// Build the page and open it.
 pub fn view() -> Result<String, String> {
     let mut rows = app_rows();
@@ -218,7 +234,7 @@ pub fn view() -> Result<String, String> {
     }
     // "<" is escaped so nothing logged can close the data block and run.
     let data = json!({"rows": rows, "notes": notes}).to_string().replace('<', "\\u003c");
-    let page = include_str!("../assets/audit.html").replace("__DATA__", &data);
+    let page = page(&data);
     fs::create_dir_all(dir()).map_err(|e| e.to_string())?;
     let file = dir().join("audit.html");
     private(fs::OpenOptions::new().create(true).write(true).truncate(true)).open(&file)
@@ -274,6 +290,13 @@ Start-Process powershell -Verb RunAs -ArgumentList '-NoExit','-EncodedCommand',$
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_is_self_contained() {
+        let p = page("{\"rows\":[{\"t\":1,\"src\":\"System\",\"kind\":\"network\",\"text\":\"__MONO__\",\"raw\":\"x\"}],\"notes\":[]}");
+        assert!(p.contains("\"__MONO__\"") && !p.contains("base64,__"));
+        std::fs::write(std::env::temp_dir().join("mini-audit-page.html"), p).unwrap();
+    }
 
     #[test]
     fn reads_audit_records() {

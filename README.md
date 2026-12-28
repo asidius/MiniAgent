@@ -88,6 +88,12 @@ Not ported yet: voice (Omavoice), agent control of the desktop, theme preview st
 
 `cargo test`, then `cargo build --release --target x86_64-pc-windows-gnu` for Windows, or `cd linux && makepkg -si` on Arch.
 
+## Audit log
+
+Settings, then **Audit log** records what MiniAgent sends to and receives from agents. **View audit log** opens one searchable page with that record, Hermes's own history (terminal, gateway, scheduled jobs) and the system log. **Set up system logging** records programs started and network connections: built-in Sysmon on Windows 11 (also DNS lookups), auditd on Linux.
+
+Limits: nothing inside Docker or WSL is seen by the system log, and Sysmon or auditd record all your programs, not only agents. Files under MiniAgent's folder and Hermes history can be edited by anything running as you; the system log needs administrator rights to change. Logs can contain secrets.
+
 `tools/readme_art.py` draws the README graphics.
 
 JetBrains Mono, Playfair Display and a subset of Noto Serif CJK, all under the SIL Open Font License.

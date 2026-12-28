@@ -19,6 +19,8 @@ pub struct Config {
     /// Let agents act without asking first.
     pub unattended: bool,
     pub crash_watch: bool,
+    /// Keep a record of everything said to and by the agents.
+    pub audit: bool,
     pub muted: Vec<String>,
     pub custom_url: String,
     pub accounts: Vec<Account>,
@@ -28,7 +30,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { chat: String::new(), default_agent: String::new(), work_dir: String::new(), unattended: false, crash_watch: true,
+        Config { chat: String::new(), default_agent: String::new(), work_dir: String::new(), unattended: false, crash_watch: true, audit: false,
             muted: vec![], custom_url: String::new(), accounts: vec![], active: Default::default() }
     }
 }

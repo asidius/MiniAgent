@@ -158,6 +158,7 @@ impl Session {
         });
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                crate::audit::note(name, "received", &line);
                 let parsed = match kind {
                     Kind::Claude => parse(&line),
                     Kind::Hermes => hermes::parse(&line),
@@ -231,6 +232,8 @@ impl Session {
     }
 
     pub fn send(&mut self, v: &Value) {
+        let name = if self.kind == Kind::Hermes { "Hermes" } else { "Claude Code" };
+        crate::audit::note(name, "sent", &v.to_string());
         let _ = writeln!(self.stdin, "{v}").and_then(|_| self.stdin.flush());
     }
 }

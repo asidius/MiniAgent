@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod agents;
+mod audit;
 mod chat;
 mod config;
 mod crash;
@@ -37,6 +38,7 @@ enum Done {
     Chat(u64, chat::Ev),
     Folder(String),
     Gateway(String),
+    Audit(Result<String, String>),
     Deleted(Result<(), String>),
     Past(u64, Result<Vec<(String, String)>, String>),
 }
@@ -309,6 +311,7 @@ fn run(s: &State, id: &str, prompt: &str, model: Option<&local::Model>, console:
         script = install_script(a);
     }
     script += &agents::script(&env, a.cmd, &args);
+    audit::note(a.name, "launched", &format!("{} {}", a.cmd, args.join(" ")));
     let extra: Vec<_> = s.cfg.all_accounts().into_iter().filter(|a| a.1 != "Main").map(|a| a.2).collect();
     let _ = config::sync(&config::home(), &extra);
     sys::terminal(&script, &s.cfg.work_dir(), console)?;
@@ -400,6 +403,8 @@ fn main() {
         let s = state.borrow();
         ui.set_linux(!cfg!(windows));
         ui.set_unattended(s.cfg.unattended);
+        audit::enable(s.cfg.audit);
+        ui.set_audit(s.cfg.audit);
         ui.set_crash_watch(s.cfg.crash_watch);
         ui.set_autostart(sys::autostart());
         ui.set_version(update::VERSION.into());
@@ -709,6 +714,8 @@ fn main() {
     });
     on!(on_settings_changed, |ui, s| {
         s.cfg.unattended = ui.get_unattended();
+        s.cfg.audit = ui.get_audit();
+        audit::enable(s.cfg.audit);
         s.cfg.crash_watch = ui.get_crash_watch();
         let before = s.cfg.work_dir();
         s.cfg.work_dir = ui.get_work_dir().into();
@@ -722,6 +729,17 @@ fn main() {
             idle(&ui);
             ui.set_folder(s.cfg.work_dir().to_string_lossy().into_owned().into());
         }
+    });
+    let audited = tx.clone();
+    on!(on_view_audit, |ui, s| {
+        let _ = &s;
+        say(&ui, MOOD_OK, "Collecting logs...");
+        let tx = audited.clone();
+        std::thread::spawn(move || tx.send(Done::Audit(audit::view())));
+    });
+    on!(on_setup_audit, |ui, s| {
+        let _ = &s;
+        report(&ui, audit::set_up_system());
     });
     on!(on_edit_instructions, |ui, s| {
         let _ = &s;
@@ -862,6 +880,7 @@ fn main() {
                             heard(&ui, &mut s.talk, e);
                         }
                     }
+                    Done::Audit(result) => report(&ui, result),
                     Done::Gateway(note) => {
                         ui.set_gateway_busy(false);
                         ui.set_gateway_note(note.into());

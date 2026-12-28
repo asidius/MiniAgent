@@ -252,6 +252,7 @@ export component Main inherits Window {
     in-out property <string> custom-url;
     in-out property <bool> unattended;
     in-out property <bool> crash-watch;
+    in-out property <bool> audit;
     in-out property <bool> autostart;
     in property <bool> linux;
     no-frame: root.linux;
@@ -327,6 +328,8 @@ export component Main inherits Window {
     callback remove-account(string, string);
     callback settings-changed();
     callback edit-instructions();
+    callback view-audit();
+    callback setup-audit();
     callback sync();
     callback get(string);
     callback diagnose();
@@ -801,6 +804,13 @@ export component Main inherits Window {
                 Toggle { text: "Unattended mode"; hint: "Agents run commands without asking first."; checked <=> root.unattended; toggled => { root.settings-changed(); } }
                 if !root.linux: Toggle { text: "Watch for crashes"; hint: "Offer to hand a crashed program to your agent."; checked <=> root.crash-watch; toggled => { root.settings-changed(); } }
                 Toggle { text: root.linux ? "Start when I sign in" : "Start with Windows"; hint: "Starts hidden in the tray."; checked <=> root.autostart; toggled => { root.settings-changed(); } }
+                Toggle { text: "Audit log"; hint: "Record everything said to and by agents. May contain secrets."; checked <=> root.audit; toggled => { root.settings-changed(); } }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Btn { text: "View audit log"; clicked => { root.view-audit(); } }
+                    Btn { text: "Set up system logging"; clicked => { root.setup-audit(); } }
+                    Rectangle { }
+                }
                 VerticalLayout {
                     spacing: 4px;
                     T { text: "Work folder"; }

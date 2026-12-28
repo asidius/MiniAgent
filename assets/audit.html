@@ -1,0 +1,49 @@
+<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>MiniAgent audit log</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101010;color:#e4e0d8;font:13px/1.5 system-ui,sans-serif}
+header{position:sticky;top:0;background:#171717;padding:12px 16px;border-bottom:1px solid #333}
+h1{font-size:16px;margin:0 0 8px}.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+input,select,button{background:#272727;color:inherit;border:1px solid #3a3a37;border-radius:6px;padding:6px 10px;font:inherit}
+#q{flex:1;min-width:200px}button{cursor:pointer}.chip[aria-pressed=false]{opacity:.4}
+.dim{color:#98958e}.warn{color:#e0b866}main{padding:8px 16px}
+details{border:1px solid #2a2a2a;border-radius:6px;margin:4px 0;background:#1b1b1b}
+summary{display:grid;grid-template-columns:165px 120px 75px minmax(0,1fr);gap:8px;padding:6px 10px;cursor:pointer}
+summary span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+pre{margin:0;padding:10px;border-top:1px solid #2a2a2a;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+mark{background:#e0b866;color:#121212}
+@media(max-width:700px){summary{grid-template-columns:1fr 1fr}}
+</style>
+<header><h1>Audit log</h1>
+<div class="bar"><input id="q" type="search" placeholder="Search everything (words must all match)">
+<select id="k"><option value="">All types</option></select>
+<label>From <input id="a" type="datetime-local"></label><label>To <input id="b" type="datetime-local"></label>
+<button id="x">Clear</button><button id="dl">Export shown</button></div>
+<div class="bar" id="src" style="margin-top:8px"></div>
+<div class="dim" id="n" style="margin-top:6px"></div><div class="warn" id="notes"></div></header>
+<main id="list"></main><p style="text-align:center"><button id="more">Show more</button></p>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+const D=JSON.parse(document.getElementById('data').textContent),$=id=>document.getElementById(id);
+const R=D.rows.sort((x,y)=>y.t-x.t);R.forEach(r=>r.s=(r.src+' '+r.kind+' '+r.text+' '+r.raw).toLowerCase());
+const off=new Set();let limit=300,shown=[];
+for(const s of [...new Set(R.map(r=>r.src))]){const b=document.createElement('button');b.className='chip';b.ariaPressed=true;b.textContent=s;
+b.onclick=()=>{off.has(s)?off.delete(s):off.add(s);b.ariaPressed=!off.has(s);draw(true)};$('src').append(b)}
+for(const k of [...new Set(R.map(r=>r.kind))].sort())$('k').add(new Option(k,k));
+$('notes').textContent=D.notes.join(' | ');
+function mark(el,text,words){const low=text.toLowerCase();let i=0;while(i<text.length){let at=-1,len=0;for(const w of words){const p=low.indexOf(w,i);if(p>=0&&(at<0||p<at)){at=p;len=w.length}}
+if(at<0)break;el.append(text.slice(i,at));const m=document.createElement('mark');m.textContent=text.slice(at,at+len);el.append(m);i=at+len}el.append(text.slice(i))}
+function draw(reset){if(reset)limit=300;const words=$('q').value.toLowerCase().split(/\s+/).filter(Boolean),k=$('k').value,
+a=$('a').value?new Date($('a').value).getTime():0,b=$('b').value?new Date($('b').value).getTime()+59999:Infinity;
+shown=R.filter(r=>!off.has(r.src)&&(!k||r.kind===k)&&r.t>=a&&r.t<=b&&words.every(w=>r.s.includes(w)));
+$('list').replaceChildren(...shown.slice(0,limit).map(r=>{const d=document.createElement('details'),s=document.createElement('summary');
+for(const [v,c] of [[r.t?new Date(r.t).toLocaleString():'-','dim'],[r.src,''],[r.kind,'dim'],[r.text,'']]){const e=document.createElement('span');e.className=c;mark(e,v,words);s.append(e)}
+d.append(s);d.ontoggle=()=>{if(d.open&&!d.querySelector('pre')){const p=document.createElement('pre');mark(p,r.raw,words);d.append(p)}};return d}));
+$('n').textContent=`${shown.length} of ${R.length} entries`;$('more').hidden=shown.length<=limit}
+for(const id of ['q','k','a','b'])$(id).oninput=()=>draw(true);
+$('x').onclick=()=>{for(const id of ['q','k','a','b'])$(id).value='';off.clear();document.querySelectorAll('.chip').forEach(c=>c.ariaPressed=true);draw(true)};
+$('more').onclick=()=>{limit+=300;draw()};
+$('dl').onclick=()=>{const u=URL.createObjectURL(new Blob([shown.map(({s,...r})=>JSON.stringify(r)).join('\n')])),l=document.createElement('a');l.href=u;l.download='audit.jsonl';l.click();URL.revokeObjectURL(u)};
+draw(true);
+</script>

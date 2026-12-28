@@ -1,0 +1,297 @@
+//! Audit log: what MiniAgent sends and receives, Hermes's own history, and the
+//! operating system's record of programs and connections, shown on one page.
+use crate::{config, hermes, sys};
+use serde_json::{json, Value};
+use std::{fs, io::Write, path::PathBuf, process::Command, sync::atomic::{AtomicBool, Ordering}, time::{SystemTime, UNIX_EPOCH}};
+
+static ON: AtomicBool = AtomicBool::new(false);
+const DAY: u64 = 86_400;
+/// Newest entries kept per source, so the page stays quick.
+const CAP: usize = 20_000;
+
+pub fn enable(on: bool) {
+    ON.store(on, Ordering::Relaxed);
+}
+
+fn dir() -> PathBuf {
+    config::dir().join("audit")
+}
+
+/// Only this user may read what is written here.
+fn private(options: &mut fs::OpenOptions) -> &mut fs::OpenOptions {
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(options, 0o600);
+    options
+}
+
+/// Append one entry to today's file. `way` is "sent", "received" or "launched".
+pub fn note(agent: &str, way: &str, line: &str) {
+    if !ON.load(Ordering::Relaxed) {
+        return;
+    }
+    let ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let entry = json!({"t": ms, "agent": agent, "way": way, "line": line}).to_string() + "\n";
+    let _ = fs::create_dir_all(dir());
+    let file = dir().join(format!("{}.jsonl", ms / 1000 / DAY));
+    if let Ok(mut f) = private(fs::OpenOptions::new().create(true).append(true)).open(file) {
+        // One write, so two threads cannot mix their lines.
+        let _ = f.write_all(entry.as_bytes());
+    }
+}
+
+fn row(t: u64, src: &str, kind: &str, text: &str, raw: String) -> Value {
+    let short: String = text.chars().take(300).collect();
+    json!({"t": t, "src": src, "kind": kind, "text": short, "raw": raw})
+}
+
+fn app_rows() -> Vec<Value> {
+    let Ok(rd) = fs::read_dir(dir()) else { return vec![] };
+    let mut files: Vec<(u64, PathBuf)> = rd.flatten()
+        .filter_map(|e| Some((e.path().file_name()?.to_str()?.strip_suffix(".jsonl")?.parse().ok()?, e.path())))
+        .collect();
+    files.sort();
+    let mut out = Vec::new();
+    // The last 7 days that have entries.
+    for (_, path) in files.iter().rev().take(7) {
+        for l in fs::read_to_string(path).unwrap_or_default().lines().rev() {
+            let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
+            let line = v["line"].as_str().unwrap_or_default();
+            let way = v["way"].as_str().unwrap_or_default();
+            out.push(row(v["t"].as_u64().unwrap_or(0), v["agent"].as_str().unwrap_or("MiniAgent"), way, line, line.to_string()));
+            if out.len() >= CAP {
+                return out;
+            }
+        }
+    }
+    out
+}
+
+/// Seconds as a number (Hermes) to milliseconds.
+fn ms(v: &Value) -> u64 {
+    (v.as_f64().unwrap_or(0.0) * 1000.0) as u64
+}
+
+/// `hermes sessions export`: one session per line, with its messages.
+fn history_rows(export: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    for l in export.lines() {
+        let Ok(s) = serde_json::from_str::<Value>(l) else { continue };
+        let source = format!("Hermes {}", s["source"].as_str().unwrap_or("history"));
+        for m in s["messages"].as_array().into_iter().flatten() {
+            let calls = &m["tool_calls"];
+            let mut text = m["content"].as_str().map(str::to_string).unwrap_or_default();
+            if text.is_empty() && !calls.is_null() {
+                text = calls.to_string();
+            }
+            out.push(row(ms(&m["timestamp"]), &source, m["role"].as_str().unwrap_or("message"), &text, m.to_string()));
+        }
+    }
+    out.sort_by_key(|r| std::cmp::Reverse(r["t"].as_u64()));
+    out.truncate(CAP);
+    out
+}
+
+fn hermes_rows() -> Result<Vec<Value>, String> {
+    let _ = fs::create_dir_all(dir());
+    let file = dir().join("hermes-export.tmp");
+    let _ = fs::remove_file(&file);
+    let mut c = Command::new(hermes::program());
+    c.args(["sessions", "export"]).arg(&file);
+    hide(&mut c);
+    let ran = c.output();
+    let text = fs::read_to_string(&file);
+    let _ = fs::remove_file(&file);
+    match (ran, text) {
+        (Ok(o), Ok(t)) if o.status.success() => Ok(history_rows(&t)),
+        _ => Err("Hermes history not included (Hermes missing or export failed).".into()),
+    }
+}
+
+fn hide(_c: &mut Command) {
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(_c, 0x0800_0000);
+}
+
+const WINDOWS_READ: &str = r#"$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Sysmon/Operational'; Id=1,3,22} -MaxEvents 20000 | ForEach-Object {
+  $d = @{}; foreach ($x in ([xml]$_.ToXml()).Event.EventData.Data) { $d[$x.Name] = $x.'#text' }
+  @{ t = ([DateTimeOffset]$_.TimeCreated).ToUnixTimeMilliseconds(); id = $_.Id; d = $d } | ConvertTo-Json -Compress
+}"#;
+
+fn sysmon_rows(out: &str) -> Vec<Value> {
+    out.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).map(|v| {
+        let d = &v["d"];
+        let f = |k: &str| d[k].as_str().unwrap_or_default();
+        let (kind, text) = match v["id"].as_u64() {
+            Some(1) => ("process", format!("{}  (from {})", f("CommandLine"), f("ParentImage"))),
+            Some(3) => ("network", format!("{} -> {} {}:{}", f("Image"), f("DestinationHostname"), f("DestinationIp"), f("DestinationPort"))),
+            _ => ("dns", format!("{} looked up {}", f("Image"), f("QueryName"))),
+        };
+        row(v["t"].as_u64().unwrap_or(0), "System", kind, &text, serde_json::to_string_pretty(d).unwrap_or_default())
+    }).collect()
+}
+
+/// auditd writes text with spaces or odd bytes as hex.
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    if s.is_empty() || s.len() % 2 != 0 || !s.is_ascii() {
+        return None;
+    }
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
+}
+
+fn field<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+    line.split_ascii_whitespace().find_map(|p| p.strip_prefix(name)?.strip_prefix('='))
+}
+
+fn plain(v: &str) -> String {
+    match v.strip_prefix('"') {
+        Some(q) => q.trim_end_matches('"').to_string(),
+        None => unhex(v).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_else(|| v.to_string()),
+    }
+}
+
+/// An internet socket address: "ip:port". Local sockets give None.
+fn address(hex: &str) -> Option<String> {
+    let b = unhex(hex)?;
+    let port = u16::from_be_bytes([*b.get(2)?, *b.get(3)?]);
+    match b[0] {
+        2 => Some(format!("{}:{port}", std::net::Ipv4Addr::from(<[u8; 4]>::try_from(b.get(4..8)?).ok()?))),
+        10 => Some(format!("[{}]:{port}", std::net::Ipv6Addr::from(<[u8; 16]>::try_from(b.get(8..24)?).ok()?))),
+        _ => None,
+    }
+}
+
+/// `ausearch --raw`: several records per event, tied by "msg=audit(seconds:serial)".
+fn auditd_rows(raw: &str) -> Vec<Value> {
+    let mut events: std::collections::BTreeMap<(u64, u64), Vec<&str>> = Default::default();
+    for l in raw.lines() {
+        let Some(id) = l.split_once("msg=audit(").and_then(|x| x.1.split_once(')')).map(|x| x.0) else { continue };
+        let Some((time, serial)) = id.split_once(':') else { continue };
+        let t = (time.parse::<f64>().unwrap_or(0.0) * 1000.0) as u64;
+        events.entry((t, serial.parse().unwrap_or(0))).or_default().push(l);
+    }
+    events.iter().rev().filter_map(|((t, _), lines)| {
+        let find = |kind: &str| lines.iter().find(|l| l.starts_with(&format!("type={kind} ")));
+        let exe = find("SYSCALL").and_then(|l| field(l, "exe")).map(plain).unwrap_or_default();
+        let (kind, text) = if let Some(args) = find("EXECVE") {
+            let words: Vec<String> = (0..).map_while(|i| field(args, &format!("a{i}"))).map(plain).collect();
+            ("process", words.join(" "))
+        } else {
+            let to = find("SOCKADDR").and_then(|l| field(l, "saddr")).and_then(address)?;
+            ("network", format!("{exe} -> {to}"))
+        };
+        Some(row(*t, "System", kind, &text, lines.join("\n")))
+    }).take(CAP).collect()
+}
+
+fn system_rows() -> Result<Vec<Value>, String> {
+    let mut c = if cfg!(windows) {
+        let mut c = Command::new("powershell");
+        c.args(["-NoProfile", "-EncodedCommand", &crate::agents::encode(WINDOWS_READ)]);
+        c
+    } else {
+        // Audit records are root's to read; this asks for the password.
+        let mut c = Command::new("pkexec");
+        c.args(["/usr/bin/ausearch", "-k", "miniagent", "--start", "this-week", "--raw"]);
+        c
+    };
+    hide(&mut c);
+    let out = c.output().map_err(|e| format!("System log not included ({e})."))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let rows = if cfg!(windows) { sysmon_rows(&text) } else { auditd_rows(&text) };
+    if rows.is_empty() {
+        return Err("System log not included: run \"Set up system logging\" first.".into());
+    }
+    Ok(rows)
+}
+
+/// Build the page and open it.
+pub fn view() -> Result<String, String> {
+    let mut rows = app_rows();
+    let mut notes = Vec::new();
+    for more in [hermes_rows(), system_rows()] {
+        match more {
+            Ok(r) => rows.extend(r),
+            Err(e) => notes.push(e),
+        }
+    }
+    // "<" is escaped so nothing logged can close the data block and run.
+    let data = json!({"rows": rows, "notes": notes}).to_string().replace('<', "\\u003c");
+    let page = include_str!("../assets/audit.html").replace("__DATA__", &data);
+    fs::create_dir_all(dir()).map_err(|e| e.to_string())?;
+    let file = dir().join("audit.html");
+    private(fs::OpenOptions::new().create(true).write(true).truncate(true)).open(&file)
+        .and_then(|mut f| f.write_all(page.as_bytes()))
+        .map_err(|e| format!("Could not write the page ({e})."))?;
+    sys::open(&file.to_string_lossy());
+    Ok(if notes.is_empty() { "Audit log opened.".into() } else { notes.join(" ") })
+}
+
+/// Built-in Sysmon: every process, connection and DNS lookup. `__SID__` may read the log.
+const WINDOWS_SETUP: &str = r#"$ErrorActionPreference = 'Stop'
+if ((Get-WindowsOptionalFeature -Online -FeatureName Sysmon).State -ne 'Enabled') { Enable-WindowsOptionalFeature -Online -FeatureName Sysmon -NoRestart }
+$f = "$env:ProgramData\miniagent-sysmon.xml"
+'<Sysmon schemaversion="4.90"><EventFiltering><ProcessCreate onmatch="exclude"/><NetworkConnect onmatch="exclude"/><DnsQuery onmatch="exclude"/></EventFiltering></Sysmon>' | Set-Content $f
+if (-not (Get-Command sysmon -ErrorAction SilentlyContinue)) { Write-Host 'Restart Windows, then press Set up system logging again.'; return }
+sysmon -accepteula -i $f
+if ($LASTEXITCODE -ne 0) { sysmon -c $f }
+$log = 'Microsoft-Windows-Sysmon/Operational'
+wevtutil sl $log /ms:268435456 "/ca:O:BAG:SYD:(A;;0xf0007;;;SY)(A;;0x7;;;BA)(A;;0x1;;;__SID__)"
+Write-Host 'System logging is on.'"#;
+
+const LINUX_SETUP: &str = r#"set -e
+command -v auditctl >/dev/null || sudo pacman -S --needed audit
+u=$(id -u)
+printf '%s\n' "-a always,exit -F arch=b64 -S execve -F auid=$u -k miniagent" \
+  "-a always,exit -F arch=b64 -S connect -F a2=16 -F auid=$u -k miniagent" \
+  "-a always,exit -F arch=b64 -S connect -F a2=28 -F auid=$u -k miniagent" | sudo tee /etc/audit/rules.d/50-miniagent.rules
+sudo sed -i 's/^max_log_file *=.*/max_log_file = 50/' /etc/audit/auditd.conf
+sudo systemctl enable --now auditd
+sudo augenrules --load
+echo 'System logging is on.'"#;
+
+pub fn set_up_system() -> Result<String, String> {
+    if !cfg!(windows) {
+        sys::terminal(LINUX_SETUP, &config::home(), false)?;
+        return Ok("Enter your password in that window.".into());
+    }
+    let inner = crate::agents::encode(WINDOWS_SETUP);
+    // The SID is taken before elevating, in case the administrator is another account.
+    let outer = format!(
+        "$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$s = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('{inner}')).Replace('__SID__', $sid)
+$e = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($s))
+Start-Process powershell -Verb RunAs -ArgumentList '-NoExit','-EncodedCommand',$e"
+    );
+    let mut c = Command::new("powershell");
+    c.args(["-NoProfile", "-EncodedCommand", &crate::agents::encode(&outer)]);
+    hide(&mut c);
+    c.spawn().map_err(|e| format!("Could not start setup ({e})."))?;
+    Ok("Accept the administrator prompt.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_audit_records() {
+        let raw = "type=SYSCALL msg=audit(100.500:7): exe=\"/usr/bin/curl\" key=\"miniagent\"
+type=SOCKADDR msg=audit(100.500:7): saddr=020001BB010203040000000000000000
+type=SYSCALL msg=audit(101.000:8): exe=\"/usr/bin/sh\"
+type=EXECVE msg=audit(101.000:8): argc=3 a0=\"sh\" a1=\"-c\" a2=6563686F206869";
+        let r = auditd_rows(raw);
+        assert_eq!(r[0]["text"], "sh -c echo hi");
+        assert_eq!(r[1]["text"], "/usr/bin/curl -> 1.2.3.4:443");
+        assert_eq!(r[1]["t"], 100_500);
+    }
+
+    #[test]
+    fn reads_hermes_and_sysmon() {
+        let h = history_rows(r#"{"source":"telegram","messages":[{"role":"user","content":"hi","timestamp":2.5}]}"#);
+        assert_eq!((h[0]["src"].as_str(), h[0]["t"].as_u64()), (Some("Hermes telegram"), Some(2500)));
+        let s = sysmon_rows(r#"{"t":1,"id":22,"d":{"Image":"a.exe","QueryName":"x.test"}}"#);
+        assert_eq!(s[0]["text"], "a.exe looked up x.test");
+    }
+}

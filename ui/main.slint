@@ -579,22 +579,59 @@ export component Main inherits Window {
                         }
                     }
                 }
-                Rectangle {
-                    height: 52px;
+                composer := Rectangle {
+                    property <length> scroll;
+                    // Grows with the message, then scrolls.
+                    height: Math.clamp(input.preferred-height + 34px, 52px, 188px);
                     border-radius: 3px;
                     background: C.panel;
                     border-width: 1px;
                     border-color: input.has-focus ? C.accent.with-alpha(0.7) : C.line;
-                    input := TextInput {
-                        x: 16px; width: parent.width - 66px; height: 100%;
-                        vertical-alignment: center;
-                        color: C.text; font-size: 13px;
-                        text <=> root.draft;
-                        accepted => { root.send(root.draft); }
+                    view := Rectangle {
+                        x: 16px; y: 17px;
+                        width: parent.width - 72px; height: parent.height - 34px;
+                        clip: true;
+                        TouchArea {
+                            mouse-cursor: text;
+                            scroll-event(e) => {
+                                composer.scroll = Math.clamp(input.y + e.delta-y, Math.min(0px, view.height - input.height), 0px);
+                                accept
+                            }
+                            keys := FocusScope {
+                                // Enter sends; Shift+Enter starts a new line.
+                                capture-key-pressed(e) => {
+                                    if (e.text == Key.Return && !e.modifiers.shift) { root.send(root.draft); return accept; }
+                                    reject
+                                }
+                                input := TextInput {
+                                    x: 0px; width: parent.width;
+                                    y: Math.min(0px, Math.max(composer.scroll, view.height - self.height));
+                                    height: Math.max(view.height, self.preferred-height);
+                                    single-line: false;
+                                    wrap: word-wrap;
+                                    color: C.text; font-size: 13px;
+                                    selection-background-color: C.accent;
+                                    selection-foreground-color: C.side;
+                                    text <=> root.draft;
+                                    // Keep the cursor in sight.
+                                    cursor-position-changed(at) => {
+                                        if (at.y + composer.scroll < 0px) { composer.scroll = -at.y; }
+                                        else if (at.y + composer.scroll > view.height - 18px) { composer.scroll = view.height - 18px - at.y; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if input.height > view.height: Rectangle {
+                        x: parent.width - 52px; width: 3px;
+                        height: Math.max(18px, view.height * (view.height / input.height));
+                        y: view.y + (view.height - self.height) * (-input.y / (input.height - view.height));
+                        background: C.line;
+                        border-radius: 1px;
                     }
                     if root.draft == "": Dim { x: 16px; text: "Message " + root.agent + "..."; font-size: 13px; }
                     IconBtn {
-                        x: parent.width - 43px; y: 9px;
+                        x: parent.width - 43px; y: parent.height - 43px;
                         primary: true;
                         icon: root.busy ? @image-url("../assets/icons/stop.svg") : @image-url("../assets/icons/send.svg");
                         clicked => { if (root.busy) { root.stop(); } else { root.send(root.draft); } }

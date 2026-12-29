@@ -10,6 +10,7 @@ export struct ChoiceRow { id: string, name: string }
 export struct PastRow { id: string, title: string }
 export struct AgentRow { id: string, name: string, installed: bool, is-default: bool, can-install: bool }
 export struct MeterRow { title: string, detail: string, used: float }
+export struct PhoneRow { name: string, command: string }
 export struct ModelRow { name: string, server: string }
 export struct AccountRow { agent: string, name: string, label: string, active: bool }
 
@@ -300,9 +301,13 @@ export component Main inherits Window {
     callback history();
     callback resume(string);
     callback gateway(string);
+    callback phone(string, string, string);
+    in property <[PhoneRow]> phone-rows;
+    in property <string> phone-note;
+    in property <bool> phone-busy;
     in property <string> gateway-note;
     in property <bool> gateway-busy;
-    changed tab => { if (self.tab == 6) { self.gateway("status"); } }
+    changed tab => { if (self.tab == 6) { self.gateway("status"); self.phone("list", "", ""); } }
     callback remove-chat(string);
     // The chat whose delete was clicked once.
     property <string> doomed;
@@ -808,9 +813,10 @@ export component Main inherits Window {
                 }
             }
 
-            if root.tab == 6: VerticalLayout {
+            if root.tab == 6: ScrollView { VerticalLayout {
                 alignment: start;
                 spacing: 12px;
+                padding-right: 8px;
                 Display { text: "Hermes gateway"; font-size: 22px; }
                 Dim { text: "Keeps Telegram and other channels answering. Uses memory while it runs."; wrap: word-wrap; }
                 HorizontalLayout {
@@ -822,7 +828,7 @@ export component Main inherits Window {
                     Rectangle { }
                 }
                 Card {
-                    height: 190px;
+                    height: 130px;
                     Text {
                         x: 12px; y: 10px; width: parent.width - 24px; height: parent.height - 20px;
                         text: root.gateway-busy ? "Working..." : root.gateway-note;
@@ -837,7 +843,30 @@ export component Main inherits Window {
                     Btn { text: "Dashboard"; clicked => { root.gateway("dashboard"); } }
                     Rectangle { }
                 }
-            }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Display { text: "Phone commands"; font-size: 18px; horizontal-stretch: 1; }
+                    Btn { text: "Add /shutdown and /cancel"; enabled: !root.phone-busy; clicked => { root.phone("power", "", ""); } }
+                }
+                Dim { text: "Send /name from Telegram and this PC runs the command. Saving restarts the gateway."; wrap: word-wrap; }
+                for c in root.phone-rows: Card {
+                    height: 40px;
+                    HorizontalLayout {
+                        padding-left: 10px; padding-right: 5px; spacing: 10px;
+                        T { text: "/" + c.name; width: 100px; font-weight: 700; }
+                        Dim { text: c.command; horizontal-stretch: 1; min-width: 0px; }
+                        VerticalLayout { alignment: center; Btn { text: "Remove"; enabled: !root.phone-busy; clicked => { root.phone("remove", c.name, ""); } } }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    cmd-name := LineEdit { placeholder-text: "Name"; width: 110px; }
+                    cmd-run := LineEdit { placeholder-text: "Command to run"; horizontal-stretch: 1; }
+                    Btn { text: "Add"; primary: true; enabled: !root.phone-busy; clicked => { root.phone("add", cmd-name.text, cmd-run.text); } }
+                }
+                Dim { text: root.phone-busy ? "Working..." : root.phone-note; wrap: word-wrap; }
+            } }
 
             if root.tab == 4: VerticalLayout {
                 alignment: start;

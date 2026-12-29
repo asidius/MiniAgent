@@ -41,6 +41,7 @@ enum Done {
     Chat(u64, chat::Ev),
     Folder(String),
     Gateway(String),
+    Phone(Vec<(String, String)>, String),
     Audit(Result<String, String>),
     Deleted(Result<(), String>),
     Past(u64, Result<Vec<(String, String)>, String>),
@@ -593,6 +594,32 @@ fn main() {
             _ => {}
         }
     });
+    let phone = tx.clone();
+    on!(on_phone, |ui, _s, op, name, command| {
+        if ui.get_phone_busy() {
+            return;
+        }
+        ui.set_phone_busy(true);
+        let (tx, op, name, command) = (phone.clone(), op.to_string(), name.to_string(), command.to_string());
+        std::thread::spawn(move || {
+            let done = match op.as_str() {
+                "add" => hermes::add_command(&name, &command),
+                "remove" => hermes::remove_command(&name),
+                "power" => hermes::add_power_commands(),
+                _ => Ok(()),
+            };
+            let note = match done {
+                Err(e) => e,
+                Ok(()) if op == "list" => String::new(),
+                // The gateway only reads its commands when it starts.
+                Ok(()) => {
+                    hermes::gateway("restart");
+                    "Saved. The gateway was restarted.".into()
+                }
+            };
+            let _ = tx.send(Done::Phone(hermes::phone_commands(), note));
+        });
+    });
     let load = tx.clone();
     on!(on_resume, |ui, s, id| {
         if backend(&s.cfg) == chat::Kind::Hermes {
@@ -911,6 +938,12 @@ fn main() {
                     Done::Gateway(note) => {
                         ui.set_gateway_busy(false);
                         ui.set_gateway_note(note.into());
+                    }
+                    Done::Phone(list, note) => {
+                        let rows: Vec<PhoneRow> = list.into_iter().map(|(name, command)| PhoneRow { name: name.into(), command: command.into() }).collect();
+                        ui.set_phone_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+                        ui.set_phone_note(note.into());
+                        ui.set_phone_busy(false);
                     }
                     Done::Deleted(result) => {
                         let s = state.borrow();

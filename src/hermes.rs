@@ -182,6 +182,59 @@ pub fn gateway(verb: &str) -> String {
     }
 }
 
+/// A command Hermes runs itself when you send /name from Telegram or another channel.
+fn hermes(args: &[&str]) -> Result<String, String> {
+    let mut c = Command::new(program());
+    c.args(args).env("PYTHONIOENCODING", "utf-8").env("NO_COLOR", "1").stdin(Stdio::null());
+    crate::chat::hide(&mut c);
+    match c.output() {
+        Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).into_owned()),
+        Ok(o) => Err(tail(&String::from_utf8_lossy(if o.stderr.is_empty() { &o.stdout } else { &o.stderr }))),
+        Err(e) => Err(format!("Could not run Hermes ({e}). Install it on the Agents tab.")),
+    }
+}
+
+/// (name, command) of every phone command. None set up is an empty list.
+pub fn phone_commands() -> Vec<(String, String)> {
+    hermes(&["config", "get", "quick_commands", "--json"]).map(|t| commands_in(&t)).unwrap_or_default()
+}
+
+fn commands_in(text: &str) -> Vec<(String, String)> {
+    let v: Value = text.find('{').and_then(|i| serde_json::from_str(&text[i..]).ok()).unwrap_or(Value::Null);
+    v.as_object().into_iter().flatten()
+        .filter_map(|(name, c)| Some((name.clone(), c["command"].as_str().or_else(|| c["target"].as_str())?.to_string())))
+        .collect()
+}
+
+/// A name Telegram accepts, without the slash.
+pub fn command_name(name: &str) -> Option<String> {
+    let n = name.trim().trim_start_matches('/').to_lowercase();
+    (!n.is_empty() && n.len() <= 32 && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')).then_some(n)
+}
+
+pub fn add_command(name: &str, command: &str) -> Result<(), String> {
+    let name = command_name(name).ok_or("Use letters, numbers or _ for the name.")?;
+    let command = command.trim();
+    if command.is_empty() || command.starts_with('-') {
+        return Err("Type the command to run.".into());
+    }
+    let key = format!("quick_commands.{name}");
+    hermes(&["config", "set", &format!("{key}.type"), "exec"])?;
+    hermes(&["config", "set", &format!("{key}.command"), command]).map(|_| ())
+}
+
+pub fn remove_command(name: &str) -> Result<(), String> {
+    let name = command_name(name).ok_or("That command has an unexpected name.")?;
+    hermes(&["config", "unset", &format!("quick_commands.{name}")]).map(|_| ())
+}
+
+/// /shutdown with a minute's grace, and /cancel to stop it.
+pub fn add_power_commands() -> Result<(), String> {
+    let (off, stop) = if cfg!(windows) { ("shutdown /s /t 60", "shutdown /a") } else { ("shutdown +1", "shutdown -c") };
+    add_command("shutdown", off)?;
+    add_command("cancel", stop)
+}
+
 /// The last lines, without colour codes.
 fn tail(text: &str) -> String {
     let mut plain = String::new();
@@ -215,6 +268,14 @@ mod tests {
     fn trims_output() {
         assert_eq!(tail("\x1b[32mrunning\x1b[0m\n\n"), "running");
         assert_eq!(tail(""), "Done.");
+    }
+
+    #[test]
+    fn reads_phone_commands() {
+        assert_eq!(commands_in(r#"{"cancel":{"type":"exec","command":"shutdown -c"}}"#), [("cancel".to_string(), "shutdown -c".to_string())]);
+        assert!(commands_in("").is_empty());
+        assert_eq!(command_name("/Shut_down").as_deref(), Some("shut_down"));
+        assert!(command_name("a.b").is_none() && command_name("-x").is_none());
     }
 
     #[test]

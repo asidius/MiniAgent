@@ -229,6 +229,8 @@ component Bubble inherits HorizontalLayout {
 }
 
 export component Main inherits Window {
+    // Art resampled to the exact on-screen pixels (art.rs).
+    pure callback fit(image, float, float) -> image;
     title: "MiniAgent";
     icon: @image-url("../assets/art/avatar.png");
     preferred-width: 900px;
@@ -383,7 +385,7 @@ export component Main inherits Window {
                         alignment: start;
                         spacing: 2px;
                         if root.past.length == 0: Dim { text: root.loading ? "Looking..." : "No chats here yet."; }
-                        if root.past.length == 0 && !root.loading && root.tab == 5 && root.empty: Image { width: 188px; height: 170px; image-fit: contain; source: @image-url("../assets/art/doze-reader.png"); colorize: C.art; }
+                        if root.past.length == 0 && !root.loading && root.tab == 5 && root.empty: Rectangle { width: 188px; height: 170px; Image { width: 100%; height: 100%; image-fit: contain; source: root.fit(@image-url("../assets/art/doze-reader.png"), self.width / 1phx, self.height / 1phx); colorize: C.art; } }
                         for p in root.past: Rectangle {
                             height: 30px;
                             border-radius: 3px;
@@ -412,8 +414,8 @@ export component Main inherits Window {
                 if !(root.tab == 5 && root.empty): VerticalLayout {
                     spacing: 6px;
                     Text { text: root.speech; wrap: word-wrap; color: C.text; font-size: 11px; horizontal-alignment: center; }
-                    if root.tab == 5: Image { height: 112px; image-fit: contain; source: root.head; colorize: C.art; }
-                    if root.tab != 5: Image { height: 170px; image-fit: contain; source: root.outfit; colorize: C.art; }
+                    if root.tab == 5: Rectangle { height: 112px; Image { width: 100%; height: 100%; image-fit: contain; source: root.fit(root.head, self.width / 1phx, self.height / 1phx); colorize: C.art; } }
+                    if root.tab != 5: Rectangle { height: 170px; Image { width: 100%; height: 100%; image-fit: contain; source: root.fit(root.outfit, self.width / 1phx, self.height / 1phx); colorize: C.art; } }
                 }
                 Rectangle {
                     height: 36px;
@@ -451,7 +453,7 @@ export component Main inherits Window {
                 width: 200px;
                 height: min(360px, parent.height * 0.6);
                 image-fit: contain;
-                source: @image-url("../assets/art/stand.png");
+                source: root.fit(@image-url("../assets/art/stand.png"), self.width / 1phx, self.height / 1phx);
                 opacity: 0.07;
             }
 
@@ -501,7 +503,7 @@ export component Main inherits Window {
                         width: parent.width - 215px;
                         height: parent.height - 6px;
                         image-fit: contain;
-                        source: root.face;
+                        source: root.fit(root.face, self.width / 1phx, self.height / 1phx);
                         colorize: C.art;
                     }
                     Kana { x: parent.width - 16px; y: 8px; width: 14px; size: 12px; ink: C.art; }

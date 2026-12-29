@@ -2,6 +2,7 @@
 // Thread closures that send results back; the size of a failed send does not matter.
 #![allow(clippy::result_large_err)]
 mod agents;
+mod art;
 mod audit;
 mod chat;
 mod config;
@@ -400,6 +401,7 @@ fn main() {
         return;
     }
     let ui = Main::new().expect("window");
+    ui.on_fit(art::fit);
     ui.set_tab(5);
     let state = Rc::new(RefCell::new(State { cfg: Config::load(), ..Default::default() }));
     sys::terminal_profile();

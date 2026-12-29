@@ -871,7 +871,7 @@ export component Main inherits Window {
                 VerticalLayout {
                     spacing: 4px;
                     T { text: "Work folder"; }
-                    LineEdit { placeholder-text: "Blank uses %USERPROFILE%\\Work"; text <=> root.work-dir; edited => { root.settings-changed(); } }
+                    LineEdit { placeholder-text: root.linux ? "Blank uses ~/Work" : "Blank uses %USERPROFILE%\\Work"; text <=> root.work-dir; edited => { root.settings-changed(); } }
                 }
                 HorizontalLayout {
                     spacing: 8px;

@@ -314,7 +314,7 @@ pub fn history(config: &Path, cwd: &Path) -> Vec<(String, String)> {
         .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
     files.into_iter().take(30).filter_map(|(_, p)| {
         let title = first_said(&p)?;
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect();

@@ -156,6 +156,14 @@ pub fn sync(home: &Path, extra: &[PathBuf]) -> std::io::Result<usize> {
         }
         for (name, body) in SKILLS {
             let f = d.join(name).join("SKILL.md");
+            // Both skills are about Windows. Take back copies an older build left.
+            if !cfg!(windows) {
+                if fs::read_to_string(&f).is_ok_and(|old| old == body) {
+                    let _ = fs::remove_file(&f);
+                    let _ = fs::remove_dir(d.join(name));
+                }
+                continue;
+            }
             // A skill of the user's own with the same name wins.
             if !f.exists() {
                 fs::create_dir_all(f.parent().unwrap())?;
@@ -180,7 +188,7 @@ mod tests {
         assert_eq!(sync(&h, &[]).unwrap(), 1);
         assert_eq!(fs::read_to_string(h.join(".claude/CLAUDE.md.bak")).unwrap(), "mine");
         assert!(!h.join(".codex").exists());
-        assert!(h.join(".claude/skills/diagnose-crash/SKILL.md").exists());
+        assert_eq!(h.join(".claude/skills/diagnose-crash/SKILL.md").exists(), cfg!(windows));
         assert_eq!(sync(&h, &[]).unwrap(), 0);
         fs::remove_dir_all(h).unwrap();
     }

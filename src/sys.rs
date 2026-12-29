@@ -4,6 +4,7 @@ use std::{path::Path, process::Command};
 #[derive(Clone, Copy, PartialEq)]
 pub enum Event {
     Show,
+    #[cfg_attr(not(windows), allow(dead_code))]
     Balloon,
     Launch,
     Console,

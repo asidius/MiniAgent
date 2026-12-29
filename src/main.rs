@@ -1,4 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+// Thread closures that send results back; the size of a failed send does not matter.
+#![allow(clippy::result_large_err)]
 mod agents;
 mod audit;
 mod chat;
@@ -580,15 +582,14 @@ fn main() {
                 let script = agents::script(&s.cfg.env_for("hermes"), "hermes", &args);
                 report(&ui, sys::terminal(&script, &s.cfg.work_dir(), false).map(|_| "Opened a terminal.".into()));
             }
-            "start" | "stop" | "restart" | "status" => {
-                if !ui.get_gateway_busy() {
+            "start" | "stop" | "restart" | "status"
+                if !ui.get_gateway_busy() => {
                     ui.set_gateway_busy(true);
                     let (tx, verb) = (gate.clone(), verb.to_string());
                     std::thread::spawn(move || {
                         let _ = tx.send(Done::Gateway(hermes::gateway(&verb)));
                     });
                 }
-            }
             _ => {}
         }
     });

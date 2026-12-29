@@ -110,7 +110,7 @@ fn claude_limits(dir: &Path, who: &str) -> Vec<Meter> {
 fn codex(dir: &Path, who: &str) -> Vec<Meter> {
     let mut files = Vec::new();
     recent(&dir.join("sessions"), &mut files, 4);
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
     for (_, f) in files.iter().take(5) {
         let last = lines(f).filter(|l| l.contains("\"rate_limits\"")).last();
         let Some(v) = last.and_then(|l| serde_json::from_str::<Value>(&l).ok()) else { continue };

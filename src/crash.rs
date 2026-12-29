@@ -24,6 +24,9 @@ pub fn parse(xml: &str) -> Vec<Crash> {
 }
 
 pub fn latest() -> Option<Crash> {
+    if !cfg!(windows) {
+        return None;
+    }
     let out = crate::sys::quiet("wevtutil", &["qe", "Application", "/q:*[System[Provider[@Name='Application Error'] and (EventID=1000)]]", "/c:1", "/rd:true", "/f:xml"])?;
     parse(&out).into_iter().next()
 }

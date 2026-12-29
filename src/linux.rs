@@ -104,6 +104,8 @@ pub fn set_autostart(on: bool) {
     }
     let (Ok(exe), Some(dir)) = (std::env::current_exe(), file.parent()) else { return };
     let _ = std::fs::create_dir_all(dir);
+    // After a package upgrade the running file reads as "miniagent (deleted)".
+    let exe = PathBuf::from(exe.to_string_lossy().trim_end_matches(" (deleted)"));
     let _ = std::fs::write(&file, format!("[Desktop Entry]\nType=Application\nName=MiniAgent\nExec=\"{}\" --hidden\n", exe.display()));
 }
 

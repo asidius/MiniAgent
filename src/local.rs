@@ -37,6 +37,7 @@ pub fn scan(custom: &str) -> Vec<Model> {
 pub const LINKABLE: &[&str] = &["claude", "codex", "opencode", "qwen", "copilot"];
 
 /// Environment and arguments for running `agent` on `m`.
+#[allow(clippy::type_complexity)]
 pub fn link(agent: &str, m: &Model) -> Option<(Vec<(String, String)>, Vec<String>)> {
     let v1 = format!("{}/v1", m.url);
     let env = |l: &[(&str, &str)]| l.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();

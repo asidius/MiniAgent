@@ -165,8 +165,10 @@ pub fn delete(id: &str) -> Result<(), String> {
 /// Run `hermes gateway <verb>` hidden and return what it printed.
 pub fn gateway(verb: &str) -> String {
     // A file rather than a pipe: a gateway it starts would hold a pipe open for good.
-    let log = std::env::temp_dir().join("miniagent-gateway.txt");
+    // In the app's own folder: a name in /tmp is shared by every user of the PC.
+    let log = crate::config::dir().join("gateway.txt");
     let run = || -> std::io::Result<()> {
+        std::fs::create_dir_all(crate::config::dir())?;
         let out = std::fs::File::create(&log)?;
         let mut c = Command::new(program());
         c.args(["gateway", verb]).env("PYTHONIOENCODING", "utf-8").env("NO_COLOR", "1")

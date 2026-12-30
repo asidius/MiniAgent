@@ -56,7 +56,7 @@ fn lines(p: &Path) -> impl Iterator<Item = String> {
     fs::File::open(p).ok().into_iter().flat_map(|f| std::io::BufReader::new(f).lines().map_while(Result::ok))
 }
 
-fn short(n: u64) -> String {
+pub fn short(n: u64) -> String {
     match n {
         n if n >= 1_000_000 => format!("{:.1}M", n as f64 / 1e6),
         n if n >= 1_000 => format!("{:.1}k", n as f64 / 1e3),

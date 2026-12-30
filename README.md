@@ -76,7 +76,11 @@ On Linux, bind the commands yourself. Hyprland: `bind = SUPER SHIFT, A, exec, mi
 | Theme | Windows: Mini Vinyl Terminal profile |
 | Make theme / app / game | Buttons under Settings > Usage |
 
-Not ported yet: voice (Omavoice), agent control of the desktop, theme preview studio, limits for other providers.
+**On Omarchy**, the Usage page is the Agents panel: the same usage records and limits, subscriptions, providers, local models and default agent, all through Omarchy's own commands. **Replace Omarchy's Agents panel** at the bottom of that page turns the bar panel off and points `Super+Ctrl+X` at MiniAgent; the same button puts it back.
+
+Not on that page: drag to reorder lines, merged totals from other machines, the per-model breakdown, and a bar icon that turns urgent. Voice (Omi) stays Omarchy's own.
+
+Not ported on Windows: voice, agent control of the desktop, theme preview studio, limits for other providers.
 
 <a name="more"></a>
 <p><img src="docs/h-more.png" alt="Good to know" width="100%"></p>

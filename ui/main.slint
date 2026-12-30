@@ -13,6 +13,8 @@ export struct MeterRow { title: string, detail: string, used: float }
 export struct PhoneRow { name: string, command: string }
 export struct ModelRow { name: string, server: string }
 export struct AccountRow { agent: string, name: string, label: string, active: bool }
+export struct OmAct { id: string, label: string, primary: bool }
+export struct OmLine { title: string, sub: string, status: string, meters: [MeterRow], acts: [OmAct] }
 
 global C {
     out property <color> bg: #101010;
@@ -270,6 +272,14 @@ export component Main inherits Window {
     property <string> purging;
     in-out property <bool> autostart;
     in property <bool> linux;
+    // Omarchy's Agents panel, when this is Omarchy.
+    in property <bool> omarchy;
+    in property <[OmLine]> om-lines;
+    in property <string> om-total;
+    in property <bool> om-busy;
+    in property <bool> om-replaced;
+    in property <[string]> providers;
+    callback om(string, string);
     no-frame: root.linux;
     in property <bool> has-crash;
     in property <string> version;
@@ -709,7 +719,10 @@ export component Main inherits Window {
                         height: 32px; padding-left: 8px;
                         Display { text: "Settings"; font-size: 20px; vertical-alignment: center; }
                     }
-                    for item in [{ name: "Usage", id: 0 }, { name: "Agents", id: 1 }, { name: "Local", id: 2 }, { name: "Accounts", id: 3 }, { name: "Gateway", id: 6 }, { name: "General", id: 4 }]: Rectangle {
+                    for item in root.omarchy
+                        // Omarchy's accounts are on the Usage page.
+                        ? [{ name: "Usage", id: 0 }, { name: "Agents", id: 1 }, { name: "Local", id: 2 }, { name: "Gateway", id: 6 }, { name: "General", id: 4 }]
+                        : [{ name: "Usage", id: 0 }, { name: "Agents", id: 1 }, { name: "Local", id: 2 }, { name: "Accounts", id: 3 }, { name: "Gateway", id: 6 }, { name: "General", id: 4 }]: Rectangle {
                         height: 32px;
                         border-radius: 3px;
                         background: root.tab == item.id ? C.tint : pick.has-hover ? C.panel : transparent;
@@ -726,7 +739,99 @@ export component Main inherits Window {
                 padding: 14px;
                 padding-top: 46px;
                 spacing: 12px;
-            if root.tab == 0: VerticalLayout {
+            if root.tab == 0 && root.omarchy: VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    LineEdit { placeholder-text: "Ask your default agent..."; text <=> root.prompt; accepted => { root.ask(root.prompt); } }
+                    Btn { text: "Ask"; primary: true; clicked => { root.ask(root.prompt); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Btn { text: "Launch"; clicked => { root.launch(""); } }
+                    Btn { text: "Refresh"; enabled: !root.om-busy; clicked => { root.om("refresh", ""); } }
+                    Btn { text: "Make theme"; clicked => { root.om("studio|theme", ""); } }
+                    Btn { text: "Make game"; clicked => { root.om("studio|game", ""); } }
+                    Btn { text: "Instructions"; clicked => { root.om("instructions", ""); } }
+                    Rectangle { }
+                }
+                Dim { text: root.om-total; }
+                om-name := LineEdit { placeholder-text: "Account or machine name (for add, rename, pair)"; }
+                ScrollView {
+                    horizontal-scrollbar-policy: always-off;
+                    content-width: self.visible-width;
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        padding-right: 8px;
+                        if root.om-lines.length == 0: Dim { text: "Nothing yet. Add a subscription below."; }
+                        for l in root.om-lines: Card {
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 6px;
+                                T { text: l.title; font-weight: 700; }
+                                if l.sub != "": Dim { text: l.sub; }
+                                if l.status != "": Dim { text: l.status; color: C.warn; wrap: word-wrap; }
+                                for m in l.meters: VerticalLayout {
+                                    spacing: 3px;
+                                    HorizontalLayout {
+                                        Dim { text: m.title; horizontal-stretch: 1; }
+                                        Dim { text: m.detail; }
+                                    }
+                                    Rectangle {
+                                        height: 5px; background: C.line; border-radius: 3px;
+                                        Rectangle { x: 0; height: 100%; width: parent.width * clamp(m.used, 0, 1); background: m.used > 0.9 ? C.warn : C.accent; border-radius: 3px; }
+                                    }
+                                }
+                                // Four to a row, so nothing runs off the side.
+                                for r in ceil(l.acts.length / 4): HorizontalLayout {
+                                    alignment: start;
+                                    for a[i] in l.acts: Rectangle {
+                                        // Cells of other rows take no room.
+                                        visible: floor(i / 4) == r;
+                                        width: self.visible ? 118px : 0px;
+                                        height: 28px;
+                                        Btn {
+                                            x: 0; width: 112px; height: 28px;
+                                            text: a.label;
+                                            primary: a.primary;
+                                            enabled: !root.om-busy;
+                                            clicked => { root.om(a.id, om-name.text); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Section { number: "+"; title: "ADD A SUBSCRIPTION"; }
+                        for r in ceil(root.providers.length / 5): HorizontalLayout {
+                            alignment: start;
+                            for p[i] in root.providers: Rectangle {
+                                visible: floor(i / 5) == r;
+                                width: self.visible ? 108px : 0px;
+                                height: 30px;
+                                Btn { x: 0; width: 102px; text: p; clicked => { root.om("add|" + p, om-name.text); } }
+                            }
+                        }
+                        Section { number: "+"; title: "LOCAL MODELS"; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            Btn { text: "Set up the best one"; clicked => { root.om("addmodel", ""); } }
+                            Btn { text: "Pair a machine"; clicked => { root.om("pair", om-name.text); } }
+                        }
+                        Section { number: "+"; title: "OMARCHY PANEL"; }
+                        HorizontalLayout {
+                            alignment: start;
+                            Btn {
+                                text: root.om-replaced ? "Restore Omarchy's Agents panel" : "Replace Omarchy's Agents panel";
+                                clicked => { root.om(root.om-replaced ? "restore" : "replace", ""); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.tab == 0 && !root.omarchy: VerticalLayout {
                 spacing: 10px;
                 HorizontalLayout {
                     spacing: 8px;

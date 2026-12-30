@@ -93,6 +93,10 @@ impl Config {
 
     /// Environment that puts a session on the account in use.
     pub fn env_for(&self, agent: &str) -> Vec<(String, String)> {
+        // Omarchy switches accounts itself.
+        if crate::omarchy::present() {
+            return vec![];
+        }
         let name = self.active.get(agent).cloned().unwrap_or_default();
         match (account_env(agent), self.account_dir(agent, &name)) {
             (Some((var, _)), Some(d)) if !name.is_empty() => vec![(var.into(), d.to_string_lossy().into_owned())],

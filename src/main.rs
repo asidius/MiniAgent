@@ -10,6 +10,7 @@ mod crash;
 mod hermes;
 mod md;
 mod local;
+mod omarchy;
 mod sys;
 #[cfg(not(windows))]
 mod linux;
@@ -32,6 +33,7 @@ const MOOD_HAPPY: i32 = 4;
 /// Results from the background thread.
 enum Done {
     Meters(Vec<usage::Meter>),
+    Omarchy(omarchy::Page, Option<Result<String, String>>),
     Models(Vec<local::Model>),
     Crash(crash::Crash),
     Event(sys::Event),
@@ -170,8 +172,7 @@ fn send(ui: &Main, s: &mut State, tx: &mpsc::Sender<Done>, text: &str) {
         s.talk.account = account.clone();
     }
     if s.talk.session.is_none() {
-        let extra: Vec<_> = s.cfg.all_accounts().into_iter().filter(|a| a.1 != "Main").map(|a| a.2).collect();
-        let _ = config::sync(&config::home(), &extra);
+        share(&s.cfg);
         if let Err(e) = connect(s, tx) {
             s.talk.push(3, e.as_str());
             return say(ui, MOOD_SAD, "I couldn't start it.");
@@ -267,16 +268,18 @@ fn say(ui: &Main, mood: i32, text: impl Into<SharedString>) {
 }
 
 fn redraw(ui: &Main, s: &State) {
+    // On Omarchy the default is Omarchy's, shared with its hotkeys.
+    let default = if omarchy::present() && !s.cfg.default_agent.contains('|') { omarchy::catalog_id(&omarchy::default_agent()).to_string() } else { s.cfg.default_agent.clone() };
     let mut rows: Vec<AgentRow> = agents::AGENTS.iter().filter(|a| !(s.cfg.claude_off && a.id == "claude")).map(|a| AgentRow {
         id: a.id.into(),
         name: a.name.into(),
         installed: agents::installed(a.cmd),
-        is_default: s.cfg.default_agent == a.id,
+        is_default: default == a.id,
         can_install: can_install(a),
     }).collect();
     rows.sort_by_key(|r| (!r.is_default, !r.installed));
     ui.set_agents(list(rows));
-    let d = &s.cfg.default_agent;
+    let d = &default;
     let name = match d.split_once('|') {
         Some((_, rest)) => format!("local {}", rest.rsplit('|').next().unwrap_or("")),
         None => agents::find(d).map(|a| a.name.to_string()).unwrap_or_else(|| "none".into()),
@@ -322,10 +325,19 @@ fn run(s: &State, id: &str, prompt: &str, model: Option<&local::Model>, console:
     }
     script += &agents::script(&env, a.cmd, &args);
     audit::note(a.name, "launched", &format!("{} {}", a.cmd, args.join(" ")));
-    let extra: Vec<_> = s.cfg.all_accounts().into_iter().filter(|a| a.1 != "Main").map(|a| a.2).collect();
-    let _ = config::sync(&config::home(), &extra);
+    share(&s.cfg);
     sys::terminal(&script, &s.cfg.work_dir(), console)?;
     Ok(format!("{} is up!", a.name))
+}
+
+/// Give every agent the same instructions and skills.
+fn share(cfg: &Config) {
+    if omarchy::present() {
+        let _ = omarchy::instructions(false);
+        return;
+    }
+    let extra: Vec<_> = cfg.all_accounts().into_iter().filter(|a| a.1 != "Main").map(|a| a.2).collect();
+    let _ = config::sync(&config::home(), &extra);
 }
 
 fn can_install(a: &agents::Agent) -> bool {
@@ -333,6 +345,10 @@ fn can_install(a: &agents::Agent) -> bool {
 }
 
 fn install_script(a: &agents::Agent) -> String {
+    // Omarchy packages its agents, so use its installer rather than npm.
+    if omarchy::present() && !matches!(a.id, "gemini" | "openclaw" | "hermes") {
+        return format!("omarchy-install-ai-cli {}\n", agents::quote(omarchy::agent_id(a.id)));
+    }
     if !cfg!(windows) {
         let path = agents::SH_PATH;
         if a.id == "hermes" {
@@ -355,6 +371,9 @@ fn install_script(a: &agents::Agent) -> String {
 
 /// The default agent, which may be a local model saved as "agent|url|model".
 fn run_default(s: &State, prompt: &str, console: bool) -> Result<String, String> {
+    if omarchy::present() && !console && !s.cfg.default_agent.contains('|') {
+        return omarchy::launch_default(prompt).map(|_| "Launching.".into());
+    }
     let mut p = s.cfg.default_agent.splitn(3, '|');
     let id = p.next().unwrap_or_default();
     let model = match (p.next(), p.next()) {
@@ -413,6 +432,8 @@ fn main() {
     {
         let s = state.borrow();
         ui.set_linux(!cfg!(windows));
+        ui.set_omarchy(omarchy::present());
+        ui.set_providers(list(omarchy::PROVIDERS.iter().map(|&p| p.into()).collect()));
         ui.set_unattended(s.cfg.unattended);
         audit::enable(s.cfg.audit);
         ui.set_audit(s.cfg.audit);
@@ -434,10 +455,22 @@ fn main() {
     let (ask_tx, ask_rx) = mpsc::channel::<(Vec<(String, String, std::path::PathBuf)>, String)>();
     // Disk and network work, off the UI thread. Crashes are checked between requests.
     let worker_tx = tx.clone();
+    let omarchy_tx = tx.clone();
     std::thread::spawn(move || {
         let mut last = crash::latest().map(|c| c.record).unwrap_or(0);
         let mut req = None;
         let mut idle = 0;
+        let (mut stale, mut near) = (0, false);
+        let omarchy_refresh = move |force: bool| {
+            omarchy::update(force);
+            let page = omarchy::page();
+            let near = page.near;
+            let _ = omarchy_tx.send(Done::Omarchy(page, None));
+            near
+        };
+        if omarchy::present() {
+            near = omarchy_refresh(false);
+        }
         loop {
             match ask_rx.recv_timeout(Duration::from_secs(20)) {
                 Ok(r) => {
@@ -449,6 +482,12 @@ fn main() {
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     idle += 1;
+                    stale += 1;
+                    // Every 15 minutes, or 3 when a limit is close.
+                    if omarchy::present() && stale >= if near { 9 } else { 45 } {
+                        stale = 0;
+                        near = omarchy_refresh(false);
+                    }
                     // Usage refreshes every 15 minutes.
                     if idle >= 45 {
                         idle = 0;
@@ -683,9 +722,35 @@ fn main() {
             "app" => "Ask me what small desktop app I want, then build it in a new folder here.",
             _ => "Ask me what game I want, then make it as a single offline HTML page in a new folder here.",
         };
+        if omarchy::present() && kind == "theme" {
+            return report(&ui, omarchy::studio("theme").map(|_| "Opening Theme Studio.".into()));
+        }
         report(&ui, run_default(&s, p, false));
     });
+    let om = tx.clone();
+    on!(on_om, |ui, _s, id, name| {
+        if ui.get_om_busy() {
+            return;
+        }
+        ui.set_om_busy(true);
+        let (tx, id, name) = (om.clone(), id.to_string(), name.to_string());
+        std::thread::spawn(move || {
+            let result = omarchy::act_on(&id, &name);
+            if id == "refresh" {
+                omarchy::update(true);
+            } else {
+                // Commands that only start something need a moment before it shows.
+                std::thread::sleep(Duration::from_millis(1200));
+            }
+            let _ = tx.send(Done::Omarchy(omarchy::page(), Some(result)));
+        });
+    });
     on!(on_set_default, |ui, s, id| {
+        if omarchy::present() {
+            if let Err(e) = omarchy::set_default(&id) {
+                return report(&ui, Err(e));
+            }
+        }
         s.cfg.default_agent = id.into();
         s.cfg.save();
         redraw(&ui, &s);
@@ -832,6 +897,9 @@ fn main() {
     });
     on!(on_edit_instructions, |ui, s| {
         let _ = &s;
+        if omarchy::present() {
+            return report(&ui, omarchy::instructions(true).map(|_| "Opening your instructions.".into()));
+        }
         let _ = config::sync(&config::home(), &[]);
         let p = config::instructions(&config::home());
         let editor = if cfg!(windows) { "notepad" } else { "${EDITOR:-nano}" };
@@ -933,6 +1001,31 @@ fn main() {
                         }
                         ui.set_meters(list(m.into_iter().map(|m| MeterRow { title: m.title.into(), detail: m.detail.into(), used: m.used }).collect()));
                         redraw(&ui, &s);
+                    }
+                    Done::Omarchy(page, result) => {
+                        {
+                            let mut s = state.borrow_mut();
+                            if !s.cfg.default_agent.contains('|') {
+                                s.cfg.default_agent = omarchy::catalog_id(&page.default).into();
+                            }
+                            redraw(&ui, &s);
+                        }
+                        ui.set_om_total(page.total.into());
+                        ui.set_om_replaced(omarchy::replaced());
+                        ui.set_om_lines(list(page.lines.into_iter().map(|l| OmLine {
+                            title: l.title.into(),
+                            sub: l.sub.into(),
+                            status: l.status.into(),
+                            meters: list(l.meters.into_iter().map(|m| MeterRow { title: m.title.into(), detail: m.detail.into(), used: m.used }).collect()),
+                            acts: list(l.acts.into_iter().map(|a| OmAct { id: a.id.into(), label: a.label.into(), primary: a.primary }).collect()),
+                        }).collect()));
+                        if let Some(r) = result {
+                            ui.set_om_busy(false);
+                            match r {
+                                Ok(t) => say(&ui, MOOD_HAPPY, t),
+                                Err(t) => say(&ui, MOOD_SAD, t),
+                            }
+                        }
                     }
                     Done::Models(m) => {
                         ui.set_models(list(m.iter().map(|m| ModelRow { name: m.name.clone().into(), server: m.server.into() }).collect()));

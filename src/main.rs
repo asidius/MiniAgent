@@ -53,6 +53,8 @@ enum Done {
 #[derive(Default)]
 struct State {
     cfg: Config,
+    om: Vec<omarchy::Line>,
+    meters: Vec<usage::Meter>,
     models: Vec<local::Model>,
     crash: Option<crash::Crash>,
     release: Option<update::Release>,
@@ -269,34 +271,104 @@ fn say(ui: &Main, mood: i32, text: impl Into<SharedString>) {
 
 fn redraw(ui: &Main, s: &State) {
     // On Omarchy the default is Omarchy's, shared with its hotkeys.
-    let default = if omarchy::present() && !s.cfg.default_agent.contains('|') { omarchy::catalog_id(&omarchy::default_agent()).to_string() } else { s.cfg.default_agent.clone() };
-    let mut rows: Vec<AgentRow> = agents::AGENTS.iter().filter(|a| !(s.cfg.claude_off && a.id == "claude")).map(|a| AgentRow {
-        id: a.id.into(),
-        name: a.name.into(),
-        installed: agents::installed(a.cmd),
-        is_default: default == a.id,
-        can_install: can_install(a),
+    let om = omarchy::present();
+    let default = if om && !s.cfg.default_agent.contains('|') { omarchy::catalog_id(&omarchy::default_agent()).to_string() } else { s.cfg.default_agent.clone() };
+    let shown: Vec<_> = agents::AGENTS.iter().filter(|a| !(s.cfg.claude_off && a.id == "claude")).collect();
+    let mut rows: Vec<AgentRow> = shown.iter().map(|a| {
+        let installed = agents::installed(a.cmd);
+        let (add, lines) = if om {
+            let agent = omarchy::agent_id(a.id);
+            let provider = if agent == "cursor-agent" { "cursor" } else { agent };
+            let add = if omarchy::PROVIDERS.contains(&provider) { format!("add|{provider}") } else { String::new() };
+            (add, s.om.iter().filter(|l| l.agent == agent).map(om_line).collect())
+        } else {
+            let takes = matches!(a.id, "claude" | "codex" | "grok");
+            (if takes && installed { "w-add".into() } else { String::new() }, if takes { own_lines(s, a.id) } else { vec![] })
+        };
+        AgentRow {
+            id: a.id.into(),
+            name: a.name.into(),
+            installed,
+            is_default: default == a.id,
+            can_install: can_install(a),
+            add: add.into(),
+            lines: list(lines),
+        }
     }).collect();
-    rows.sort_by_key(|r| (!r.is_default, !r.installed));
+    rows.sort_by_key(|r| (!r.is_default, r.lines.row_count() == 0));
+    let (rows, more): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| r.installed || r.is_default || r.lines.row_count() > 0);
     ui.set_agents(list(rows));
+    ui.set_more(list(more));
+    let hidden = |agent: &str| s.cfg.claude_off && agent == "claude";
+    ui.set_om_other(list(s.om.iter()
+        .filter(|l| !l.agent.is_empty() && !hidden(&l.agent) && !shown.iter().any(|a| omarchy::agent_id(a.id) == l.agent))
+        .map(|l| {
+            let mut line = om_line(l);
+            if line.title.is_empty() {
+                line.title = l.name.as_str().into();
+            }
+            line
+        }).collect()));
+    ui.set_om_local(list(s.om.iter().filter(|l| l.agent.is_empty()).map(om_line).collect()));
     let d = &default;
     let name = match d.split_once('|') {
         Some((_, rest)) => format!("local {}", rest.rsplit('|').next().unwrap_or("")),
         None => agents::find(d).map(|a| a.name.to_string()).unwrap_or_else(|| "none".into()),
     };
     ui.set_default_name(name.into());
-    let accounts = s.cfg.all_accounts().into_iter()
-        .chain(std::iter::once(("grok".to_string(), "Main".to_string(), Default::default())))
-        .map(|(agent, label, _)| {
-            let name = if label == "Main" { String::new() } else { label.clone() };
-            AccountRow {
-                active: s.cfg.active.get(&agent).cloned().unwrap_or_default() == name,
-                label: format!("{agent}  {label}").into(),
-                agent: agent.into(),
-                name: name.into(),
-            }
+}
+
+fn meter_row(title: &str, m: &usage::Meter) -> MeterRow {
+    MeterRow { title: title.into(), detail: m.detail.as_str().into(), used: m.used }
+}
+
+fn om_line(l: &omarchy::Line) -> OmLine {
+    OmLine {
+        title: l.title.as_str().into(),
+        sub: l.sub.as_str().into(),
+        status: l.status.as_str().into(),
+        meters: list(l.meters.iter().map(|m| meter_row(&m.title, m)).collect()),
+        acts: list(l.acts.iter().map(|a| OmAct { id: a.id.as_str().into(), label: a.label.into(), primary: a.primary, ..Default::default() }).collect()),
+    }
+}
+
+/// Without Omarchy: the sign-ins MiniAgent keeps, each with its limits.
+fn own_lines(s: &State, agent: &str) -> Vec<OmLine> {
+    let extra: Vec<&str> = s.cfg.accounts.iter().filter(|a| a.agent == agent).map(|a| a.name.as_str()).collect();
+    let in_use = s.cfg.active.get(agent).map(String::as_str).unwrap_or_default();
+    let product = match agent {
+        "claude" => "Claude",
+        "codex" => "Codex",
+        _ => "Grok",
+    };
+    std::iter::once("").chain(extra.iter().copied()).filter_map(|name| {
+        let who = if name.is_empty() { "Main" } else { name };
+        let prefix = format!("{product} {who} ");
+        let meters: Vec<MeterRow> = s.meters.iter().filter_map(|m| {
+            // A failed check is titled with no window after the name.
+            let title = m.title.strip_prefix(&prefix).or_else(|| (m.title == prefix.trim_end()).then_some("usage"))?;
+            Some(meter_row(title, m))
         }).collect();
-    ui.set_accounts(list(accounts));
+        if extra.is_empty() && meters.is_empty() {
+            return None;
+        }
+        let active = in_use == name;
+        let mut acts = Vec::new();
+        let mut act = |id: &str, label: &str| acts.push(OmAct { id: id.into(), label: label.into(), primary: false, agent: agent.into(), arg: name.into() });
+        if !active {
+            act("w-use", "Use");
+        }
+        if !name.is_empty() {
+            act("w-forget", "Forget");
+        }
+        Some(OmLine {
+            title: if extra.is_empty() { "".into() } else { who.into() },
+            sub: if !extra.is_empty() && active { "in use".into() } else { "".into() },
+            status: "".into(),
+            meters: list(meters),
+            acts: list(acts),
+        })
+    }).collect()
 }
 
 /// Start an agent in a terminal, installing it first if needed.
@@ -433,7 +505,11 @@ fn main() {
         let s = state.borrow();
         ui.set_linux(!cfg!(windows));
         ui.set_omarchy(omarchy::present());
-        ui.set_providers(list(omarchy::PROVIDERS.iter().map(|&p| p.into()).collect()));
+        // The rest sign in from their agent's card.
+        ui.set_providers(list(omarchy::PROVIDERS.iter()
+            .filter(|&&p| omarchy::present() && !agents::AGENTS.iter().any(|a| omarchy::agent_id(a.id) == if p == "cursor" { "cursor-agent" } else { p }))
+            .map(|&p| p.into()).collect()));
+        ui.set_om_replaced(omarchy::replaced());
         ui.set_unattended(s.cfg.unattended);
         audit::enable(s.cfg.audit);
         ui.set_audit(s.cfg.audit);
@@ -722,8 +798,8 @@ fn main() {
             "app" => "Ask me what small desktop app I want, then build it in a new folder here.",
             _ => "Ask me what game I want, then make it as a single offline HTML page in a new folder here.",
         };
-        if omarchy::present() && kind == "theme" {
-            return report(&ui, omarchy::studio("theme").map(|_| "Opening Theme Studio.".into()));
+        if omarchy::present() && kind != "app" {
+            return report(&ui, omarchy::studio(&kind).map(|_| "Opening the studio.".into()));
         }
         report(&ui, run_default(&s, p, false));
     });
@@ -999,7 +1075,7 @@ fn main() {
                                 s.warned.remove(&x.title);
                             }
                         }
-                        ui.set_meters(list(m.into_iter().map(|m| MeterRow { title: m.title.into(), detail: m.detail.into(), used: m.used }).collect()));
+                        s.meters = m;
                         redraw(&ui, &s);
                     }
                     Done::Omarchy(page, result) => {
@@ -1008,17 +1084,11 @@ fn main() {
                             if !s.cfg.default_agent.contains('|') {
                                 s.cfg.default_agent = omarchy::catalog_id(&page.default).into();
                             }
+                            s.om = page.lines;
                             redraw(&ui, &s);
                         }
                         ui.set_om_total(page.total.into());
                         ui.set_om_replaced(omarchy::replaced());
-                        ui.set_om_lines(list(page.lines.into_iter().map(|l| OmLine {
-                            title: l.title.into(),
-                            sub: l.sub.into(),
-                            status: l.status.into(),
-                            meters: list(l.meters.into_iter().map(|m| MeterRow { title: m.title.into(), detail: m.detail.into(), used: m.used }).collect()),
-                            acts: list(l.acts.into_iter().map(|a| OmAct { id: a.id.into(), label: a.label.into(), primary: a.primary }).collect()),
-                        }).collect()));
                         if let Some(r) = result {
                             ui.set_om_busy(false);
                             match r {
@@ -1111,7 +1181,7 @@ fn main() {
                         redraw(&ui, &state.borrow());
                     }
                     Done::Event(sys::Event::Balloon) => {
-                        ui.set_tab(0);
+                        ui.set_tab(1);
                         show(&ui);
                     }
                     Done::Event(sys::Event::Launch) => report(&ui, run_default(&state.borrow(), "", false)),

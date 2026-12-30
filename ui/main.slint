@@ -8,13 +8,14 @@ export struct Block { kind: int, text: string, mark: string }
 export struct ChatRow { kind: int, text: string, blocks: [Block] }
 export struct ChoiceRow { id: string, name: string }
 export struct PastRow { id: string, title: string }
-export struct AgentRow { id: string, name: string, installed: bool, is-default: bool, can-install: bool }
 export struct MeterRow { title: string, detail: string, used: float }
 export struct PhoneRow { name: string, command: string }
 export struct ModelRow { name: string, server: string }
 export struct AccountRow { agent: string, name: string, label: string, active: bool }
-export struct OmAct { id: string, label: string, primary: bool }
+export struct OmAct { id: string, label: string, primary: bool, agent: string, arg: string }
 export struct OmLine { title: string, sub: string, status: string, meters: [MeterRow], acts: [OmAct] }
+// `add` is the sign-in action for agents that take accounts.
+export struct AgentRow { id: string, name: string, installed: bool, is-default: bool, can-install: bool, add: string, lines: [OmLine] }
 
 global C {
     out property <color> bg: #101010;
@@ -92,7 +93,8 @@ component Btn inherits Rectangle {
     in property <bool> enabled: true;
     callback clicked;
     height: 30px;
-    min-width: label.preferred-width + 24px;
+    in property <length> pad: 24px;
+    min-width: label.preferred-width + root.pad;
     horizontal-stretch: 0;
     border-radius: 3px;
     opacity: enabled ? 1 : 0.4;
@@ -123,6 +125,45 @@ component Card inherits Rectangle {
     border-radius: 3px;
     border-width: 1px;
     border-color: selected ? C.accent.with-alpha(0.6) : C.line;
+}
+
+// One account, provider or local model: its limits and what can be done with it.
+component LineView inherits VerticalLayout {
+    in property <OmLine> line;
+    in property <bool> busy;
+    callback act(OmAct);
+    spacing: 6px;
+    if root.line.title != "": T { text: root.line.title; font-weight: 700; }
+    if root.line.sub != "": Dim { text: root.line.sub; }
+    if root.line.status != "": Dim { text: root.line.status; color: C.warn; wrap: word-wrap; }
+    for m in root.line.meters: VerticalLayout {
+        spacing: 3px;
+        HorizontalLayout {
+            Dim { text: m.title; horizontal-stretch: 1; }
+            Dim { text: m.detail; }
+        }
+        if m.used >= 0: Rectangle {
+            height: 5px; background: C.line; border-radius: 3px;
+            Rectangle { x: 0; height: 100%; width: parent.width * clamp(m.used, 0, 1); background: m.used > 0.9 ? C.warn : C.accent; border-radius: 3px; }
+        }
+    }
+    // Four to a row, so nothing runs off the side.
+    for r in ceil(root.line.acts.length / 4): HorizontalLayout {
+        alignment: start;
+        for a[i] in root.line.acts: Rectangle {
+            // Cells of other rows take no room.
+            visible: floor(i / 4) == r;
+            width: self.visible ? 118px : 0px;
+            height: 28px;
+            Btn {
+                x: 0; width: 112px; height: 28px;
+                text: a.label;
+                primary: a.primary;
+                enabled: !root.busy;
+                clicked => { root.act(a); }
+            }
+        }
+    }
 }
 
 component Toggle inherits HorizontalLayout {
@@ -252,9 +293,9 @@ export component Main inherits Window {
 
     in-out property <int> tab: 0;
     in property <[AgentRow]> agents;
-    in property <[MeterRow]> meters;
+    // Not installed, so only a button each.
+    in property <[AgentRow]> more;
     in property <[ModelRow]> models;
-    in property <[AccountRow]> accounts;
     in property <string> default-name: "none";
     in property <string> speech: "Hi! Pick an agent and I'll look after it.";
     in property <int> mood: 0;
@@ -274,7 +315,10 @@ export component Main inherits Window {
     in property <bool> linux;
     // Omarchy's Agents panel, when this is Omarchy.
     in property <bool> omarchy;
-    in property <[OmLine]> om-lines;
+    // Usage that belongs to no agent card, and the local models.
+    in property <[OmLine]> om-other;
+    in property <[OmLine]> om-local;
+    property <bool> making;
     in property <string> om-total;
     in property <bool> om-busy;
     in property <bool> om-replaced;
@@ -302,8 +346,8 @@ export component Main inherits Window {
         : root.glance == 1 ? @image-url("../assets/art/open-disc.png") : root.glance == 3 ? @image-url("../assets/art/wink-disc.png")
         : root.glance == 5 ? @image-url("../assets/art/smirk-disc.png") : @image-url("../assets/art/smile-disc.png");
     // Every settings page has its own Mini.
-    property <image> outfit: root.tab == 0 ? @image-url("../assets/art/reader.png") : root.tab == 1 ? @image-url("../assets/art/twins.png")
-        : root.tab == 2 ? @image-url("../assets/art/transform.png") : root.tab == 3 ? @image-url("../assets/art/guard.png")
+    property <image> outfit: root.tab == 1 ? @image-url("../assets/art/reader.png")
+        : root.tab == 2 ? @image-url("../assets/art/transform.png")
         : root.tab == 4 ? @image-url("../assets/art/magic.png")
         : root.gateway-busy ? @image-url("../assets/art/doze-plumber.png") : @image-url("../assets/art/plumber.png");
     in property <string> time;
@@ -367,6 +411,11 @@ export component Main inherits Window {
     callback diagnose();
     callback mute();
     callback refresh();
+    function act(a: OmAct, name: string) {
+        if (a.id == "w-use") { root.use-account(a.agent, a.arg); }
+        else if (a.id == "w-forget") { root.remove-account(a.agent, a.arg); }
+        else { root.om(a.id, name); }
+    }
 
     // Looking over to ask, jumping while working, laughing when done.
     property <image> face: root.mood == 1 ? @image-url("../assets/art/peace.png") : root.mood == 3 ? @image-url("../assets/art/jump.png")
@@ -398,6 +447,20 @@ export component Main inherits Window {
                     Rectangle { x: parent.width - 18px; y: 10px; width: 8px; height: 8px; border-radius: 4px; background: C.brand; }
                 }
                 Btn { text: "+  New chat"; primary: true; height: 36px; clicked => { root.new-chat(); root.tab = 5; } }
+                // Start the default agent; anything typed goes with it.
+                HorizontalLayout {
+                    spacing: 5px;
+                    Btn { text: "Launch"; pad: 6px; horizontal-stretch: 1; clicked => { if (root.draft == "") { root.launch(""); } else { root.ask(root.draft); root.draft = ""; } } }
+                    Btn { text: "Console"; pad: 6px; horizontal-stretch: 1; clicked => { root.console(); } }
+                    Btn { text: root.making ? "Make -" : "Make +"; pad: 6px; horizontal-stretch: 1; clicked => { root.making = !root.making; } }
+                }
+                if root.making: HorizontalLayout {
+                    spacing: 5px;
+                    for k in [{ id: "theme", name: "Theme" }, { id: "app", name: "App" }, { id: "game", name: "Game" }]: Btn {
+                        text: k.name; pad: 6px; horizontal-stretch: 1;
+                        clicked => { root.making = false; root.make(k.id); }
+                    }
+                }
                 Section { number: "01"; title: "RECENT"; }
                 ScrollView {
                     horizontal-scrollbar-policy: always-off;
@@ -444,7 +507,7 @@ export component Main inherits Window {
                     Image { x: 10px; y: 9px; width: 18px; height: 18px; source: @image-url("../assets/icons/gear.svg"); colorize: root.tab != 5 ? C.ink : C.text; }
                     T { x: 36px; text: "Settings"; color: root.tab != 5 ? C.ink : C.text; }
                     Jp { x: parent.width - 52px; width: 30px; height: parent.height; horizontal-alignment: right; text: "設定"; color: root.tab != 5 ? C.ink : C.dim.with-alpha(0.7); }
-                    gear := TouchArea { mouse-cursor: pointer; clicked => { root.tab = 0; } }
+                    gear := TouchArea { mouse-cursor: pointer; clicked => { root.tab = 1; } }
                 }
                 Barcode { width: 140px; }
                 Dim { text: "version " + root.version; font-size: 10px; }
@@ -719,10 +782,7 @@ export component Main inherits Window {
                         height: 32px; padding-left: 8px;
                         Display { text: "Settings"; font-size: 20px; vertical-alignment: center; }
                     }
-                    for item in root.omarchy
-                        // Omarchy's accounts are on the Usage page.
-                        ? [{ name: "Usage", id: 0 }, { name: "Agents", id: 1 }, { name: "Local", id: 2 }, { name: "Gateway", id: 6 }, { name: "General", id: 4 }]
-                        : [{ name: "Usage", id: 0 }, { name: "Agents", id: 1 }, { name: "Local", id: 2 }, { name: "Accounts", id: 3 }, { name: "Gateway", id: 6 }, { name: "General", id: 4 }]: Rectangle {
+                    for item in [{ name: "Agents", id: 1 }, { name: "Local models", id: 2 }, { name: "Phone", id: 6 }, { name: "General", id: 4 }]: Rectangle {
                         height: 32px;
                         border-radius: 3px;
                         background: root.tab == item.id ? C.tint : pick.has-hover ? C.panel : transparent;
@@ -739,114 +799,8 @@ export component Main inherits Window {
                 padding: 14px;
                 padding-top: 46px;
                 spacing: 12px;
-            if root.tab == 0 && root.omarchy: VerticalLayout {
+            if root.tab == 1: VerticalLayout {
                 spacing: 8px;
-                HorizontalLayout {
-                    spacing: 8px;
-                    LineEdit { placeholder-text: "Ask your default agent..."; text <=> root.prompt; accepted => { root.ask(root.prompt); } }
-                    Btn { text: "Ask"; primary: true; clicked => { root.ask(root.prompt); } }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Btn { text: "Launch"; clicked => { root.launch(""); } }
-                    Btn { text: "Refresh"; enabled: !root.om-busy; clicked => { root.om("refresh", ""); } }
-                    Btn { text: "Make theme"; clicked => { root.om("studio|theme", ""); } }
-                    Btn { text: "Make game"; clicked => { root.om("studio|game", ""); } }
-                    Btn { text: "Instructions"; clicked => { root.om("instructions", ""); } }
-                    Rectangle { }
-                }
-                Dim { text: root.om-total; }
-                om-name := LineEdit { placeholder-text: "Account or machine name (for add, rename, pair)"; }
-                ScrollView {
-                    horizontal-scrollbar-policy: always-off;
-                    content-width: self.visible-width;
-                    VerticalLayout {
-                        alignment: start;
-                        spacing: 8px;
-                        padding-right: 8px;
-                        if root.om-lines.length == 0: Dim { text: "Nothing yet. Add a subscription below."; }
-                        for l in root.om-lines: Card {
-                            VerticalLayout {
-                                padding: 10px;
-                                spacing: 6px;
-                                T { text: l.title; font-weight: 700; }
-                                if l.sub != "": Dim { text: l.sub; }
-                                if l.status != "": Dim { text: l.status; color: C.warn; wrap: word-wrap; }
-                                for m in l.meters: VerticalLayout {
-                                    spacing: 3px;
-                                    HorizontalLayout {
-                                        Dim { text: m.title; horizontal-stretch: 1; }
-                                        Dim { text: m.detail; }
-                                    }
-                                    Rectangle {
-                                        height: 5px; background: C.line; border-radius: 3px;
-                                        Rectangle { x: 0; height: 100%; width: parent.width * clamp(m.used, 0, 1); background: m.used > 0.9 ? C.warn : C.accent; border-radius: 3px; }
-                                    }
-                                }
-                                // Four to a row, so nothing runs off the side.
-                                for r in ceil(l.acts.length / 4): HorizontalLayout {
-                                    alignment: start;
-                                    for a[i] in l.acts: Rectangle {
-                                        // Cells of other rows take no room.
-                                        visible: floor(i / 4) == r;
-                                        width: self.visible ? 118px : 0px;
-                                        height: 28px;
-                                        Btn {
-                                            x: 0; width: 112px; height: 28px;
-                                            text: a.label;
-                                            primary: a.primary;
-                                            enabled: !root.om-busy;
-                                            clicked => { root.om(a.id, om-name.text); }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Section { number: "+"; title: "ADD A SUBSCRIPTION"; }
-                        for r in ceil(root.providers.length / 5): HorizontalLayout {
-                            alignment: start;
-                            for p[i] in root.providers: Rectangle {
-                                visible: floor(i / 5) == r;
-                                width: self.visible ? 108px : 0px;
-                                height: 30px;
-                                Btn { x: 0; width: 102px; text: p; clicked => { root.om("add|" + p, om-name.text); } }
-                            }
-                        }
-                        Section { number: "+"; title: "LOCAL MODELS"; }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            alignment: start;
-                            Btn { text: "Set up the best one"; clicked => { root.om("addmodel", ""); } }
-                            Btn { text: "Pair a machine"; clicked => { root.om("pair", om-name.text); } }
-                        }
-                        Section { number: "+"; title: "OMARCHY PANEL"; }
-                        HorizontalLayout {
-                            alignment: start;
-                            Btn {
-                                text: root.om-replaced ? "Restore Omarchy's Agents panel" : "Replace Omarchy's Agents panel";
-                                clicked => { root.om(root.om-replaced ? "restore" : "replace", ""); }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if root.tab == 0 && !root.omarchy: VerticalLayout {
-                spacing: 10px;
-                HorizontalLayout {
-                    spacing: 8px;
-                    LineEdit { placeholder-text: "Ask your default agent..."; text <=> root.prompt; accepted => { root.ask(root.prompt); } }
-                    Btn { text: "Ask"; primary: true; clicked => { root.ask(root.prompt); } }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Btn { text: "Launch"; clicked => { root.launch(""); } }
-                    Btn { text: "Console"; clicked => { root.console(); } }
-                    Btn { text: "Make theme"; clicked => { root.make("theme"); } }
-                    Btn { text: "Make app"; clicked => { root.make("app"); } }
-                    Btn { text: "Make game"; clicked => { root.make("game"); } }
-                    Rectangle { }
-                }
                 if root.has-crash: Card {
                     height: 44px;
                     selected: true;
@@ -859,45 +813,64 @@ export component Main inherits Window {
                     }
                 }
                 HorizontalLayout {
-                    Display { text: "Usage"; font-size: 20px; horizontal-stretch: 1; }
-                    Btn { text: "Refresh"; clicked => { root.refresh(); } }
+                    spacing: 8px;
+                    acc-name := LineEdit { placeholder-text: "Account name (to add or rename)"; }
+                    Btn { text: "Refresh"; enabled: !root.om-busy; clicked => { if (root.omarchy) { root.om("refresh", ""); } else { root.refresh(); } } }
                 }
+                if root.om-total != "": Dim { text: root.om-total; }
                 ScrollView {
+                    horizontal-scrollbar-policy: always-off;
+                    content-width: self.visible-width;
                     VerticalLayout {
                         alignment: start;
-                        spacing: 6px;
+                        spacing: 8px;
                         padding-right: 8px;
-                        if root.meters.length == 0: Dim { text: root.claude ? "Nothing yet. Sign in to Claude Code or Codex and use it once." : "Nothing yet. Sign in to Codex and use it once."; }
-                        for m in root.meters: Card {
-                            height: m.used < 0 ? 38px : 50px;
-                            T { x: 10px; y: 9px; height: 18px; width: parent.width * 0.5 - 10px; text: m.title; }
-                            Dim { x: parent.width * 0.5; y: 9px; height: 18px; width: parent.width * 0.5 - 10px; text: m.detail; horizontal-alignment: right; }
-                            if m.used >= 0: Rectangle {
-                                x: 10px; y: 34px; height: 5px; width: parent.width - 20px; background: C.line; border-radius: 3px;
-                                Rectangle { x: 0; height: 100%; width: parent.width * clamp(m.used, 0, 1); background: m.used > 0.9 ? C.warn : C.accent; border-radius: 3px; }
+                        for a in root.agents: Card {
+                            selected: a.is-default;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    T { text: a.name; font-weight: 700; horizontal-stretch: 1; }
+                                    Dim { text: a.is-default ? "default" : a.installed ? "installed" : ""; vertical-alignment: center; }
+                                    if a.add != "": Btn {
+                                        text: a.lines.length == 0 ? "Sign in" : "Add account";
+                                        enabled: !root.om-busy;
+                                        clicked => { if (a.add == "w-add") { root.add-account(a.id, acc-name.text); acc-name.text = ""; } else { root.om(a.add, acc-name.text); } }
+                                    }
+                                    if a.installed && !a.is-default: Btn { text: "Set default"; clicked => { root.set-default(a.id); } }
+                                    if a.installed: Btn { text: "Launch"; primary: true; clicked => { root.launch(a.id); } }
+                                    if !a.installed: Btn { text: a.can-install ? "Install" : "Get"; clicked => { root.install(a.id); } }
+                                }
+                                for l in a.lines: LineView { line: l; busy: root.om-busy; act(x) => { root.act(x, acc-name.text); } }
                             }
                         }
-                    }
-                }
-            }
-
-            if root.tab == 1: ScrollView {
-                VerticalLayout {
-                    alignment: start;
-                    spacing: 6px;
-                    padding-right: 8px;
-                    for a in root.agents: Card {
-                        height: 44px;
-                        selected: a.is-default;
-                        HorizontalLayout {
-                            padding: 7px;
-                            padding-left: 12px;
-                            spacing: 8px;
-                            T { text: a.name; horizontal-stretch: 1; }
-                            Dim { text: a.installed ? (a.is-default ? "default" : "installed") : ""; }
-                            if a.installed && !a.is-default: Btn { text: "Set default"; clicked => { root.set-default(a.id); } }
-                            if a.installed: Btn { text: "Launch"; primary: true; clicked => { root.launch(a.id); } }
-                            if !a.installed: Btn { text: a.can-install ? "Install" : "Get"; clicked => { root.install(a.id); } }
+                        for l in root.om-other: Card {
+                            VerticalLayout {
+                                padding: 10px;
+                                LineView { line: l; busy: root.om-busy; act(x) => { root.act(x, acc-name.text); } }
+                            }
+                        }
+                        if root.more.length > 0: Section { number: "+"; title: "INSTALL ANOTHER AGENT"; }
+                        for r in ceil(root.more.length / 4): HorizontalLayout {
+                            alignment: start;
+                            for a[i] in root.more: Rectangle {
+                                visible: floor(i / 4) == r;
+                                width: self.visible ? 138px : 0px;
+                                height: 30px;
+                                Btn { x: 0; width: 132px; text: a.name; clicked => { root.install(a.id); } }
+                            }
+                        }
+                        if root.omarchy && root.providers.length > 0: Section { number: "+"; title: "ADD A PROVIDER"; }
+                        for r in ceil(root.providers.length / 5): HorizontalLayout {
+                            alignment: start;
+                            for p[i] in root.providers: Rectangle {
+                                visible: floor(i / 5) == r;
+                                width: self.visible ? 108px : 0px;
+                                height: 30px;
+                                Btn { x: 0; width: 102px; text: p; clicked => { root.om("add|" + p, acc-name.text); } }
+                            }
                         }
                     }
                 }
@@ -917,11 +890,19 @@ export component Main inherits Window {
                     Btn { text: "Scan"; clicked => { root.settings-changed(); root.rescan(); } }
                 }
                 ScrollView {
+                    horizontal-scrollbar-policy: always-off;
+                    content-width: self.visible-width;
                     VerticalLayout {
                         alignment: start;
-                        spacing: 6px;
+                        spacing: 8px;
                         padding-right: 8px;
-                        if root.models.length == 0: Dim { text: "No running model server found."; }
+                        for l in root.om-local: Card {
+                            VerticalLayout {
+                                padding: 10px;
+                                LineView { line: l; busy: root.om-busy; act(x) => { root.act(x, ""); } }
+                            }
+                        }
+                        if root.models.length == 0 && root.om-local.length == 0: Dim { text: "No running model server found."; }
                         for m[i] in root.models: Card {
                             height: 44px;
                             HorizontalLayout {
@@ -936,6 +917,12 @@ export component Main inherits Window {
                         }
                     }
                 }
+                if root.omarchy: HorizontalLayout {
+                    spacing: 8px;
+                    Btn { text: "Set up the best one"; clicked => { root.om("addmodel", ""); } }
+                    machine := LineEdit { placeholder-text: "Machine to pair with"; }
+                    Btn { text: "Pair"; clicked => { root.om("pair", machine.text); } }
+                }
                 HorizontalLayout {
                     spacing: 8px;
                     pull-name := LineEdit { placeholder-text: "Ollama model to pull"; }
@@ -945,41 +932,11 @@ export component Main inherits Window {
                 }
             }
 
-            if root.tab == 3: VerticalLayout {
-                spacing: 10px;
-                Dim { text: "Keep several sign-ins side by side. New sessions use the one marked in use."; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    acc-name := LineEdit { placeholder-text: "Account name, e.g. Work"; }
-                    for a in root.claude ? ["claude", "codex", "grok"] : ["codex", "grok"]: Btn { text: "Add " + a; clicked => { root.add-account(a, acc-name.text); acc-name.text = ""; } }
-                }
-                ScrollView {
-                    VerticalLayout {
-                        alignment: start;
-                        spacing: 6px;
-                        padding-right: 8px;
-                        for a in root.accounts: Card {
-                            height: 44px;
-                            selected: a.active;
-                            HorizontalLayout {
-                                padding: 7px;
-                                padding-left: 12px;
-                                spacing: 8px;
-                                T { text: a.label; horizontal-stretch: 1; }
-                                if a.active: Dim { text: "in use"; }
-                                if !a.active: Btn { text: "Use"; clicked => { root.use-account(a.agent, a.name); } }
-                                if a.name != "": Btn { text: "Forget"; clicked => { root.remove-account(a.agent, a.name); } }
-                            }
-                        }
-                    }
-                }
-            }
-
             if root.tab == 6: ScrollView { VerticalLayout {
                 alignment: start;
                 spacing: 12px;
                 padding-right: 8px;
-                Display { text: "Hermes gateway"; font-size: 22px; }
+                Display { text: "Phone"; font-size: 22px; }
                 Dim { text: "Keeps Telegram and other channels answering. Uses memory while it runs."; wrap: word-wrap; }
                 HorizontalLayout {
                     spacing: 8px;
@@ -1034,10 +991,13 @@ export component Main inherits Window {
                 alignment: start;
                 spacing: 10px;
                 padding-right: 8px;
+                Section { number: "+"; title: "AGENTS"; }
                 Toggle { text: "Claude Code"; hint: "Off leaves Hermes as the only chat."; checked <=> root.claude; toggled => { root.claude-changed(); } }
                 Toggle { text: "Unattended mode"; hint: "Agents run commands without asking first."; checked <=> root.unattended; toggled => { root.settings-changed(); } }
+                Section { number: "+"; title: "STARTUP AND SAFETY"; }
                 if !root.linux: Toggle { text: "Watch for crashes"; hint: "Offer to hand a crashed program to your agent."; checked <=> root.crash-watch; toggled => { root.settings-changed(); } }
-                Toggle { text: root.linux ? "Start when I sign in" : "Start with Windows"; hint: "Starts hidden in the tray."; checked <=> root.autostart; toggled => { root.settings-changed(); } }
+                Toggle { text: root.linux ? "Start when I sign in" : "Start with Windows"; hint: "Starts hidden."; checked <=> root.autostart; toggled => { root.settings-changed(); } }
+                Section { number: "+"; title: "AUDIT LOG"; }
                 if !root.has-password: HorizontalLayout {
                     spacing: 8px;
                     secret := LineEdit { placeholder-text: "New log password (8 or more)"; input-type: password; horizontal-stretch: 1; }
@@ -1061,6 +1021,7 @@ export component Main inherits Window {
                     }
                     Rectangle { }
                 }
+                Section { number: "+"; title: "FOLDER AND INSTRUCTIONS"; }
                 VerticalLayout {
                     spacing: 4px;
                     T { text: "Work folder"; }
@@ -1072,6 +1033,7 @@ export component Main inherits Window {
                     Btn { text: "Sync to agents"; clicked => { root.sync(); } }
                     Rectangle { }
                 }
+                Section { number: "+"; title: "DESKTOP APPS"; }
                 HorizontalLayout {
                     spacing: 8px;
                     if root.claude: Btn { text: "Claude desktop"; clicked => { root.get("claude-app"); } }
@@ -1079,6 +1041,15 @@ export component Main inherits Window {
                     Rectangle { }
                 }
                 Dim { text: root.linux ? "Bind keys to: miniagent --launch, miniagent --console" : "Win+Ctrl+Shift+A launch   Win+Ctrl+X open   Win+Ctrl+` console"; wrap: word-wrap; }
+                if root.omarchy: Section { number: "+"; title: "OMARCHY"; }
+                if root.omarchy: HorizontalLayout {
+                    alignment: start;
+                    Btn {
+                        text: root.om-replaced ? "Restore Omarchy's Agents panel" : "Replace Omarchy's Agents panel";
+                        enabled: !root.om-busy;
+                        clicked => { root.om(root.om-replaced ? "restore" : "replace", ""); }
+                    }
+                }
             } }
             }
             Rectangle {

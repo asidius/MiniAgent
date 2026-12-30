@@ -13,6 +13,10 @@ pub struct Act {
 
 #[derive(Default)]
 pub struct Line {
+    /// Which agent it signs in; empty for a local model.
+    pub agent: String,
+    /// Who it is, for a line that gets no agent card.
+    pub name: String,
     pub title: String,
     pub sub: String,
     pub status: String,
@@ -72,6 +76,10 @@ pub fn agent_id(id: &str) -> &str {
         "gemini" => "agy",
         other => other,
     }
+}
+
+fn carded(agent: &str) -> bool {
+    crate::agents::AGENTS.iter().any(|a| agent_id(a.id) == agent)
 }
 
 /// And back again, to mark it on the Agents page.
@@ -175,11 +183,19 @@ fn record_lines(r: &Value, default: &str, now: i64) -> Vec<Line> {
             sub.push(format!("{} today", usage::short(today)));
         }
         sub.retain(|s| !s.is_empty());
+        // A lone sign-in's Launch and Set default are on its agent's card.
+        let header = !many && !payg && carded(&agent);
+        if many && active {
+            sub.insert(0, "in use".into());
+        }
+        sub.retain(|s| !s.is_empty());
         let mut acts = Vec::new();
         if payg {
             acts.push(act("Launch", &["provider", &id]));
         } else if !matches!(id.as_str(), "grokbot" | "vibe" | "kimchi" | "ollama") {
-            acts.push(if many { act("Launch", &["launch", &agent, &account]) } else { act("Launch", &["launch", &agent]) });
+            if !header {
+                acts.push(if many { act("Launch", &["launch", &agent, &account]) } else { act("Launch", &["launch", &agent]) });
+            }
             if DESKTOP.contains(&agent.as_str()) {
                 acts.push(act("App", &["desktop", &agent, &account]));
             }
@@ -187,7 +203,7 @@ fn record_lines(r: &Value, default: &str, now: i64) -> Vec<Line> {
                 acts.push(act("Use", &["use", &id, &account]));
             }
         }
-        if (default != agent || !active) && !matches!(id.as_str(), "grokbot" | "vibe" | "kimchi" | "ollama") {
+        if !header && (default != agent || !active) && !matches!(id.as_str(), "grokbot" | "vibe" | "kimchi" | "ollama") {
             acts.push(act("Set default", &["default", &agent, &id, &account]));
         }
         if many {
@@ -199,9 +215,11 @@ fn record_lines(r: &Value, default: &str, now: i64) -> Vec<Line> {
         if needs_sign_in(&status) && PROVIDERS.contains(&id.as_str()) {
             acts.push(act("Sign in", &["reauth", &id, &account]));
         }
-        let label = if many { format!("{name}  {}", text(&a["label"])) } else { name.clone() };
+        let title = if many { text(&a["label"]) } else if payg { name.clone() } else { String::new() };
         Line {
-            title: if default == agent && active && !payg { format!("{label}  (default)") } else { label },
+            agent: agent.clone(),
+            name: name.clone(),
+            title,
             sub: sub.join("  ·  "),
             status: [status, text(&a["authHelpText"])].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(": "),
             meters: meters(&a["limits"], now),

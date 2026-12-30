@@ -74,9 +74,9 @@ On Linux, bind the commands yourself. Hyprland: `bind = SUPER SHIFT, A, exec, mi
 | Crash diagnosis | Windows: watches the Application log, hands the crash to your agent |
 | Quake console | Windows: Terminal drop-down. Linux: `miniagent --console` |
 | Theme | Windows: Mini Vinyl Terminal profile |
-| Make theme / app / game | Buttons under Settings > Usage |
+| Make theme / app / game | **Make +** in the sidebar |
 
-**On Omarchy**, the Usage page is the Agents panel: the same usage records and limits, subscriptions, providers, local models and default agent, all through Omarchy's own commands. **Replace Omarchy's Agents panel** at the bottom of that page turns the bar panel off and points `Super+Ctrl+X` at MiniAgent; the same button puts it back.
+**On Omarchy**, the Agents page does the job of the Agents panel: the same usage records and limits, subscriptions, providers, local models and default agent, all through Omarchy's own commands. **Replace Omarchy's Agents panel** at the bottom of General turns the bar panel off and points `Super+Ctrl+X` at MiniAgent; the same button puts it back.
 
 Or let Omarchy's agent do it: tell it to read [skills/replace-omarchy-agents](skills/replace-omarchy-agents/SKILL.md) in this repo and follow it.
 

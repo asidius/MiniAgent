@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "miniagent.agents",
+  "name": "MiniAgent",
+  "version": "1.0.0",
+  "author": "asidius",
+  "description": "MiniAgent in the bar, in place of the Agents panel",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": { "displayName": "MiniAgent", "description": "Coding agents and limits", "category": "Tools", "allowMultiple": false, "defaultSection": "right" }
+}

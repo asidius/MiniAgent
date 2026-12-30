@@ -78,7 +78,9 @@ On Linux, bind the commands yourself. Hyprland: `bind = SUPER SHIFT, A, exec, mi
 
 **On Omarchy**, the Usage page is the Agents panel: the same usage records and limits, subscriptions, providers, local models and default agent, all through Omarchy's own commands. **Replace Omarchy's Agents panel** at the bottom of that page turns the bar panel off and points `Super+Ctrl+X` at MiniAgent; the same button puts it back.
 
-Not on that page: drag to reorder lines, merged totals from other machines, the per-model breakdown, and a bar icon that turns urgent. Voice (Omi) stays Omarchy's own.
+Or let Omarchy's agent do it: tell it to read [skills/replace-omarchy-agents](skills/replace-omarchy-agents/SKILL.md) in this repo and follow it.
+
+Not on that page: drag to reorder lines, merged totals from other machines, the per-model breakdown, and panel keyboard navigation. Voice (Omi) stays Omarchy's own.
 
 Not ported on Windows: voice, agent control of the desktop, theme preview studio, limits for other providers.
 

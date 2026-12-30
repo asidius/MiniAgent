@@ -34,7 +34,6 @@ pub const PROVIDERS: [&str; 14] = ["claude", "codex", "grok", "agy", "copilot", 
 const PAYG: [&str; 6] = ["fireworks", "openrouter", "deepseek", "minimax", "synthetic", "zai"];
 const DESKTOP: [&str; 7] = ["agy", "claude", "codex", "cursor-agent", "grok", "hermes", "opencode"];
 const START: &str = "-- miniagent >>>";
-const END: &str = "-- miniagent <<<";
 
 fn found(cmd: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(cmd).is_file()))
@@ -313,35 +312,19 @@ pub fn replaced() -> bool {
     fs::read_to_string(bindings()).is_ok_and(|s| s.contains(START))
 }
 
-/// `text` without our block, then with it again if `on`.
-fn rebound(text: &str, on: bool) -> String {
-    let mut out = match (text.find(START), text.find(END)) {
-        (Some(a), Some(b)) if a < b => format!("{}{}", &text[..a], text[b + END.len()..].trim_start_matches('\n')),
-        _ => text.to_string(),
-    };
-    if on {
-        if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
-        }
-        out += &format!("{START}\nhl.unbind(\"SUPER + CTRL + X\")\no.bind(\"SUPER + CTRL + X\", \"Agents\", \"miniagent\")\n{END}\n");
-    }
-    out
-}
-
-/// Swap Omarchy's Agents panel for MiniAgent, or put it back.
+/// Swap Omarchy's Agents panel for MiniAgent, or put it back, with the same
+/// script and bar plugin the skill ships.
 pub fn replace(on: bool) -> Result<(), String> {
-    run(if on { "omarchy-plugin-disable" } else { "omarchy-plugin-enable" }, &["omarchy.agents"])?;
-    let file = bindings();
-    let old = fs::read_to_string(&file).unwrap_or_default();
-    if let Some(dir) = file.parent() {
-        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let dir = home().join(".local/share/miniagent/replace-omarchy-agents");
+    fs::create_dir_all(dir.join("plugin")).map_err(|e| e.to_string())?;
+    for (name, text) in [
+        ("replace.sh", include_str!("../skills/replace-omarchy-agents/replace.sh")),
+        ("plugin/manifest.json", include_str!("../skills/replace-omarchy-agents/plugin/manifest.json")),
+        ("plugin/BarWidget.qml", include_str!("../skills/replace-omarchy-agents/plugin/BarWidget.qml")),
+    ] {
+        fs::write(dir.join(name), text).map_err(|e| e.to_string())?;
     }
-    fs::write(&file, rebound(&old, on)).map_err(|e| e.to_string())?;
-    let _ = run("hyprctl", &["reload"]);
-    // The panel was what kept usage fresh, so MiniAgent has to be running.
-    if on {
-        crate::sys::set_autostart(true);
-    }
+    run("bash", &[&dir.join("replace.sh").to_string_lossy(), if on { "on" } else { "off" }])?;
     Ok(())
 }
 
@@ -349,14 +332,6 @@ pub fn replace(on: bool) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn binding_round_trips() {
-        let user = "o.bind(\"SUPER + B\", \"x\", \"y\")\n";
-        let on = rebound(user, true);
-        assert_eq!(rebound(&on, true), on);
-        assert_eq!(rebound(&on, false), user);
-    }
 
     #[test]
     fn accounts_get_a_line_each() {

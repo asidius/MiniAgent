@@ -29,7 +29,9 @@ enable_panel() {
   local section index key value
   section=$(jq -r '.section // ""' "$saved" 2>/dev/null) || section=""
   if [[ -z $section ]]; then
-    omarchy-plugin-enable omarchy.agents
+    # No saved spot: use Omarchy's default, or it lands in the centre.
+    omarchy-plugin-enable omarchy.agents --section right --before omarchy.bluetooth ||
+      omarchy-plugin-enable omarchy.agents --section right
     return
   fi
   index=$(jq -r .index "$saved")

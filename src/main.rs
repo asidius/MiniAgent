@@ -133,6 +133,11 @@ fn backend(cfg: &config::Config) -> chat::Kind {
     if cfg.chat == "hermes" { chat::Kind::Hermes } else { chat::Kind::Claude }
 }
 
+/// Agents a local model can drive.
+fn linkable(cfg: &config::Config) -> Vec<&'static str> {
+    local::LINKABLE.iter().copied().filter(|&a| !(cfg.claude_off && a == "claude")).collect()
+}
+
 /// Start the chosen agent's program for this chat.
 fn connect(s: &mut State, tx: &mpsc::Sender<Done>) -> Result<(), String> {
     let (tx, n) = (tx.clone(), s.talk.number);
@@ -262,7 +267,7 @@ fn say(ui: &Main, mood: i32, text: impl Into<SharedString>) {
 }
 
 fn redraw(ui: &Main, s: &State) {
-    let mut rows: Vec<AgentRow> = agents::AGENTS.iter().map(|a| AgentRow {
+    let mut rows: Vec<AgentRow> = agents::AGENTS.iter().filter(|a| !(s.cfg.claude_off && a.id == "claude")).map(|a| AgentRow {
         id: a.id.into(),
         name: a.name.into(),
         installed: agents::installed(a.cmd),
@@ -417,7 +422,8 @@ fn main() {
         ui.set_version(update::VERSION.into());
         ui.set_work_dir(s.cfg.work_dir.clone().into());
         ui.set_custom_url(s.cfg.custom_url.clone().into());
-        ui.set_linkable(list(local::LINKABLE.iter().map(|&s| s.into()).collect()));
+        ui.set_linkable(list(linkable(&s.cfg).into_iter().map(Into::into).collect()));
+        ui.set_claude(!s.cfg.claude_off);
         ui.set_chat(ModelRc::from(s.talk.rows.clone()));
         ui.set_hermes(s.cfg.chat == "hermes");
         ui.set_folder(s.cfg.work_dir().to_string_lossy().into_owned().into());
@@ -547,7 +553,7 @@ fn main() {
     });
     on!(on_switch, |ui, s, hermes| {
         let want = if hermes { "hermes" } else { "claude" };
-        if ui.get_busy() || (s.cfg.chat == "hermes") == hermes {
+        if ui.get_busy() || (!hermes && s.cfg.claude_off) || (s.cfg.chat == "hermes") == hermes {
             return;
         }
         s.cfg.chat = want.into();
@@ -695,13 +701,15 @@ fn main() {
         }
     });
     on!(on_run_local, |ui, s, i| {
-        let id = local::LINKABLE[ui.get_model_agent() as usize % local::LINKABLE.len()];
+        let agents = linkable(&s.cfg);
+        let id = agents[ui.get_model_agent() as usize % agents.len()];
         if let Some(m) = s.models.get(i as usize) {
             report(&ui, run(&s, id, "", Some(m), false));
         }
     });
     on!(on_use_local, |ui, s, i| {
-        let id = local::LINKABLE[ui.get_model_agent() as usize % local::LINKABLE.len()];
+        let agents = linkable(&s.cfg);
+        let id = agents[ui.get_model_agent() as usize % agents.len()];
         let Some(d) = s.models.get(i as usize).filter(|m| local::link(id, m).is_some()).map(|m| format!("{id}|{}|{}", m.url, m.name)) else {
             return say(&ui, MOOD_SAD, "That agent can't use this server.");
         };
@@ -766,6 +774,31 @@ fn main() {
             ui.set_folder(s.cfg.work_dir().to_string_lossy().into_owned().into());
         }
     });
+    {
+        let refresh = refresh.clone();
+        on!(on_claude_changed, |ui, s| {
+            let off = !ui.get_claude();
+            // Not under a running reply.
+            if ui.get_busy() {
+                ui.set_claude(!s.cfg.claude_off);
+                return say(&ui, MOOD_WORRIED, "Wait for the reply to finish.");
+            }
+            let was = s.cfg.chat == "hermes";
+            s.cfg.claude_off = off;
+            s.cfg.apply_claude();
+            s.cfg.save();
+            if was != (s.cfg.chat == "hermes") {
+                s.talk.reset();
+                idle(&ui);
+                ui.set_hermes(true);
+            }
+            ui.set_model_agent(0);
+            ui.set_linkable(list(linkable(&s.cfg).into_iter().map(Into::into).collect()));
+            redraw(&ui, &s);
+            drop(s);
+            refresh();
+        });
+    }
     let audited = tx.clone();
     on!(on_view_audit, |ui, s| {
         let _ = &s;
@@ -847,7 +880,11 @@ fn main() {
     });
     {
         let tx = tx.clone();
+        let weak = weak.clone();
         ui.on_check_update(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_update_note("Checking...".into());
+            }
             let tx = tx.clone();
             std::thread::spawn(move || tx.send(Done::Update(update::check(), true)));
         });
@@ -918,12 +955,16 @@ fn main() {
                             }
                             ui.set_new_version(r.version.clone().into());
                             s.release = Some(r);
-                            if asked {
-                                ui.set_tab(0);
-                            }
+                            ui.set_update_note("".into());
                         }
-                        Ok(None) if asked => say(&ui, MOOD_OK, "You're up to date."),
-                        Err(e) if asked => say(&ui, MOOD_SAD, format!("Update check failed: {e}")),
+                        Ok(None) if asked => {
+                            ui.set_update_note("Up to date".into());
+                            say(&ui, MOOD_OK, "You're up to date.");
+                        }
+                        Err(e) if asked => {
+                            ui.set_update_note("Check failed, retry".into());
+                            say(&ui, MOOD_SAD, format!("Update check failed: {e}"));
+                        }
                         _ => {}
                     },
                     Done::UpdateFailed(e) => {

@@ -15,6 +15,8 @@ pub struct Config {
     #[serde(default)]
     pub chat: String,
     pub default_agent: String,
+    /// Hermes only: Claude Code is hidden and never started.
+    pub claude_off: bool,
     pub work_dir: String,
     /// Let agents act without asking first.
     pub unattended: bool,
@@ -30,7 +32,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { chat: String::new(), default_agent: String::new(), work_dir: String::new(), unattended: false, crash_watch: true, audit: false,
+        Config { chat: String::new(), default_agent: String::new(), claude_off: false, work_dir: String::new(), unattended: false, crash_watch: true, audit: false,
             muted: vec![], custom_url: String::new(), accounts: vec![], active: Default::default() }
     }
 }
@@ -60,7 +62,20 @@ pub fn clean_name(s: &str) -> String {
 
 impl Config {
     pub fn load() -> Config {
-        fs::read_to_string(dir().join("config.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        let mut c: Config = fs::read_to_string(dir().join("config.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        c.apply_claude();
+        c
+    }
+
+    /// With Claude Code off, the chat and the default agent move to Hermes.
+    pub fn apply_claude(&mut self) {
+        if !self.claude_off {
+            return;
+        }
+        self.chat = "hermes".into();
+        if matches!(self.default_agent.split('|').next(), Some("" | "claude")) {
+            self.default_agent = "hermes".into();
+        }
     }
 
     pub fn save(&self) {
@@ -89,6 +104,7 @@ impl Config {
     pub fn all_accounts(&self) -> Vec<(String, String, PathBuf)> {
         let mains = ["claude", "codex"].map(|a| (a.to_string(), String::new()));
         mains.into_iter().chain(self.accounts.iter().map(|a| (a.agent.clone(), a.name.clone())))
+            .filter(|(a, _)| !(self.claude_off && a == "claude"))
             .filter_map(|(a, n)| {
                 let d = self.account_dir(&a, &n)?;
                 let label = if n.is_empty() { "Main".to_string() } else { n };
@@ -191,6 +207,14 @@ mod tests {
         assert_eq!(h.join(".claude/skills/diagnose-crash/SKILL.md").exists(), cfg!(windows));
         assert_eq!(sync(&h, &[]).unwrap(), 0);
         fs::remove_dir_all(h).unwrap();
+    }
+
+    #[test]
+    fn claude_off_moves_to_hermes() {
+        let mut c = Config { claude_off: true, default_agent: "claude|u|m".into(), ..Default::default() };
+        c.apply_claude();
+        assert_eq!((c.chat.as_str(), c.default_agent.as_str()), ("hermes", "hermes"));
+        assert!(c.all_accounts().iter().all(|a| a.0 != "claude"));
     }
 
     #[test]

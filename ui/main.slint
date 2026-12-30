@@ -133,9 +133,17 @@ component Toggle inherits HorizontalLayout {
     VerticalLayout {
         alignment: center;
         Rectangle {
-            width: 40px; height: 22px; border-radius: 11px;
-            background: root.checked ? C.accent : C.line;
-            Rectangle { width: 16px; height: 16px; border-radius: 3px; y: 3px; x: root.checked ? 21px : 3px; background: root.checked ? C.bg : C.dim; animate x { duration: 120ms; } }
+            width: 64px; height: 24px; border-radius: 3px;
+            border-width: 1px; border-color: root.checked ? C.accent : C.line;
+            background: C.bg;
+            Rectangle {
+                x: root.checked ? 33px : 3px; y: 3px;
+                width: 28px; height: 18px; border-radius: 3px;
+                background: root.checked ? C.accent : C.line;
+                animate x { duration: 100ms; }
+                T { text: root.checked ? "ON" : "OFF"; width: 100%; height: 100%; horizontal-alignment: center;
+                    font-size: 9px; font-weight: 700; color: root.checked ? C.bg : C.text; }
+            }
             TouchArea { mouse-cursor: pointer; clicked => { root.checked = !root.checked; root.toggled(); } }
         }
     }
@@ -254,6 +262,8 @@ export component Main inherits Window {
     in-out property <string> work-dir;
     in-out property <string> custom-url;
     in-out property <bool> unattended;
+    in-out property <bool> claude: true;
+    callback claude-changed();
     in-out property <bool> crash-watch;
     in-out property <bool> audit;
     in property <bool> has-password;
@@ -265,6 +275,7 @@ export component Main inherits Window {
     in property <string> version;
     in property <string> new-version;
     in property <bool> updating;
+    in-out property <string> update-note;
     in property <[ChatRow]> chat;
     in property <[PastRow]> past;
     in-out property <string> draft;
@@ -385,7 +396,7 @@ export component Main inherits Window {
                         alignment: start;
                         spacing: 2px;
                         if root.past.length == 0: Dim { text: root.loading ? "Looking..." : "No chats here yet."; }
-                        if root.past.length == 0 && !root.loading && root.tab == 5 && root.empty: Rectangle { width: 188px; height: 170px; Image { width: 100%; height: 100%; image-fit: contain; source: root.fit(@image-url("../assets/art/doze-reader.png"), self.width / 1phx, self.height / 1phx); colorize: C.art; } }
+                        if root.past.length == 0 && !root.loading && root.empty: Rectangle { width: 188px; height: 170px; Image { width: 100%; height: 100%; image-fit: contain; source: root.fit(@image-url("../assets/art/doze-reader.png"), self.width / 1phx, self.height / 1phx); colorize: C.art; } }
                         for p in root.past: Rectangle {
                             height: 30px;
                             border-radius: 3px;
@@ -411,11 +422,10 @@ export component Main inherits Window {
                     }
                 }
                 // Mini steps aside for the big one on an empty chat
-                if !(root.tab == 5 && root.empty): VerticalLayout {
+                if !root.empty: VerticalLayout {
                     spacing: 6px;
                     Text { text: root.speech; wrap: word-wrap; color: C.text; font-size: 11px; horizontal-alignment: center; }
-                    if root.tab == 5: Rectangle { height: 112px; Image { width: 100%; height: 100%; image-fit: contain; source: root.fit(root.head, self.width / 1phx, self.height / 1phx); colorize: C.art; } }
-                    if root.tab != 5: Rectangle { height: 170px; Image { width: 100%; height: 100%; image-fit: contain; source: root.fit(root.outfit, self.width / 1phx, self.height / 1phx); colorize: C.art; } }
+                    Rectangle { height: 112px; Image { width: 100%; height: 100%; image-fit: contain; source: root.fit(root.head, self.width / 1phx, self.height / 1phx); colorize: C.art; } }
                 }
                 Rectangle {
                     height: 36px;
@@ -424,10 +434,32 @@ export component Main inherits Window {
                     Image { x: 10px; y: 9px; width: 18px; height: 18px; source: @image-url("../assets/icons/gear.svg"); colorize: root.tab != 5 ? C.ink : C.text; }
                     T { x: 36px; text: "Settings"; color: root.tab != 5 ? C.ink : C.text; }
                     Jp { x: parent.width - 52px; width: 30px; height: parent.height; horizontal-alignment: right; text: "設定"; color: root.tab != 5 ? C.ink : C.dim.with-alpha(0.7); }
-                    if root.new-version != "": Rectangle { x: parent.width - 18px; y: 14px; width: 8px; height: 8px; border-radius: 4px; background: root.tab != 5 ? C.ink : C.accent; }
-                    gear := TouchArea { mouse-cursor: pointer; clicked => { root.tab = root.tab == 5 ? 0 : 5; } }
+                    gear := TouchArea { mouse-cursor: pointer; clicked => { root.tab = 0; } }
                 }
                 Barcode { width: 140px; }
+                Dim { text: "version " + root.version; font-size: 10px; }
+                Rectangle {
+                    property <bool> ready: root.new-version != "";
+                    property <bool> working: root.updating || root.update-note == "Checking...";
+                    height: 40px;
+                    border-radius: 3px;
+                    border-width: self.ready ? 0px : 1px;
+                    border-color: C.line;
+                    background: self.ready ? (upd.has-hover && !self.working ? C.accent.darker(10%) : C.accent) : upd.has-hover && !self.working ? C.raised : transparent;
+                    T {
+                        x: 8px; width: parent.width - 16px; height: parent.height;
+                        text: root.updating ? "Downloading..." : parent.ready ? "Install update →" : root.update-note == "" ? "Check for updates" : root.update-note;
+                        color: parent.ready ? C.ink : C.text;
+                        font-size: 10px;
+                        font-weight: parent.ready ? 700 : 400;
+                        horizontal-alignment: center;
+                    }
+                    upd := TouchArea {
+                        enabled: !parent.working;
+                        mouse-cursor: pointer;
+                        clicked => { if (parent.ready) { root.update(); } else { root.check-update(); } }
+                    }
+                }
             }
         }
 
@@ -447,7 +479,7 @@ export component Main inherits Window {
             Cross { x: 3px; y: parent.height - 12px; }
 
             // A faint Mini keeps watch behind the conversation.
-            if root.tab == 5 && !root.empty: Image {
+            if !root.empty: Image {
                 x: parent.width - self.width - 8px;
                 y: parent.height - self.height - 70px;
                 width: 200px;
@@ -457,7 +489,7 @@ export component Main inherits Window {
                 opacity: 0.07;
             }
 
-            if root.tab == 5: VerticalLayout {
+            VerticalLayout {
                 padding: 14px;
                 padding-top: 4px;
                 spacing: 10px;
@@ -465,7 +497,7 @@ export component Main inherits Window {
                 HorizontalLayout {
                     spacing: 8px;
                     height: 34px;
-                    Rectangle {
+                    if root.claude: Rectangle {
                         width: 188px; height: 34px;
                         border-width: 1px; border-color: C.line; border-radius: 3px;
                         for name[i] in ["Claude", "Hermes"]: Rectangle {
@@ -646,20 +678,54 @@ export component Main inherits Window {
                 }
             }
 
-            if root.tab != 5: VerticalLayout {
-                padding: 14px;
-                spacing: 12px;
-                HorizontalLayout {
-                    spacing: 6px;
-                    IconBtn { icon: @image-url("../assets/icons/back.svg"); clicked => { root.tab = 5; } }
+            }
+        }
+    }
+
+    // Settings open over the chat.
+    if root.tab != 5: FocusScope {
+        x: 0; y: 0; width: root.width; height: root.height;
+        init => { self.focus(); }
+        key-pressed(e) => { if (e.text == Key.Escape) { root.tab = 5; return accept; } return reject; }
+        Rectangle { background: #000000b0; }
+        TouchArea { clicked => { root.tab = 5; } scroll-event(e) => { return accept; } }
+        Rectangle {
+            width: min(760px, root.width - 40px);
+            height: root.height - 52px;
+            x: (root.width - self.width) / 2;
+            y: 36px;
+            background: C.bg;
+            border-width: 1px; border-color: C.line; border-radius: 3px;
+            clip: true;
+            // Clicks and scrolling stay inside.
+            TouchArea { scroll-event(e) => { return accept; } }
+            Rectangle {
+                x: 1px; y: 1px; width: 160px; height: parent.height - 2px;
+                background: C.side;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        height: 32px; padding-left: 8px;
+                        Display { text: "Settings"; font-size: 20px; vertical-alignment: center; }
+                    }
                     for item in [{ name: "Usage", id: 0 }, { name: "Agents", id: 1 }, { name: "Local", id: 2 }, { name: "Accounts", id: 3 }, { name: "Gateway", id: 6 }, { name: "General", id: 4 }]: Rectangle {
-                        height: 34px;
+                        height: 32px;
                         border-radius: 3px;
                         background: root.tab == item.id ? C.tint : pick.has-hover ? C.panel : transparent;
-                        T { text: item.name; horizontal-alignment: center; color: root.tab == item.id ? C.accent : C.text; }
+                        T { x: 8px; width: parent.width - 16px; height: parent.height; text: item.name; color: root.tab == item.id ? C.accent : C.text; }
                         pick := TouchArea { mouse-cursor: pointer; clicked => { root.tab = item.id; } }
                     }
+                    Rectangle { vertical-stretch: 1; min-height: 0px; }
+                    Text { text: root.speech; wrap: word-wrap; overflow: elide; max-height: 60px; color: C.text; font-size: 11px; horizontal-alignment: center; }
+                    Rectangle { height: 120px; Image { width: 100%; height: 100%; image-fit: contain; source: root.fit(root.outfit, self.width / 1phx, self.height / 1phx); colorize: C.art; } }
                 }
+            }
+            VerticalLayout {
+                x: 161px; width: parent.width - 162px;
+                padding: 14px;
+                padding-top: 46px;
+                spacing: 12px;
             if root.tab == 0: VerticalLayout {
                 spacing: 10px;
                 HorizontalLayout {
@@ -675,17 +741,6 @@ export component Main inherits Window {
                     Btn { text: "Make app"; clicked => { root.make("app"); } }
                     Btn { text: "Make game"; clicked => { root.make("game"); } }
                     Rectangle { }
-                }
-                if root.new-version != "": Card {
-                    height: 44px;
-                    selected: true;
-                    HorizontalLayout {
-                        padding: 7px;
-                        padding-left: 12px;
-                        spacing: 8px;
-                        T { text: "Version " + root.new-version + " is out."; horizontal-stretch: 1; }
-                        Btn { text: root.updating ? "Updating..." : "Update now"; primary: true; enabled: !root.updating; clicked => { root.update(); } }
-                    }
                 }
                 if root.has-crash: Card {
                     height: 44px;
@@ -707,7 +762,7 @@ export component Main inherits Window {
                         alignment: start;
                         spacing: 6px;
                         padding-right: 8px;
-                        if root.meters.length == 0: Dim { text: "Nothing yet. Sign in to Claude Code or Codex and use it once."; }
+                        if root.meters.length == 0: Dim { text: root.claude ? "Nothing yet. Sign in to Claude Code or Codex and use it once." : "Nothing yet. Sign in to Codex and use it once."; }
                         for m in root.meters: Card {
                             height: m.used < 0 ? 38px : 50px;
                             T { x: 10px; y: 9px; height: 18px; width: parent.width * 0.5 - 10px; text: m.title; }
@@ -791,7 +846,7 @@ export component Main inherits Window {
                 HorizontalLayout {
                     spacing: 8px;
                     acc-name := LineEdit { placeholder-text: "Account name, e.g. Work"; }
-                    for a in ["claude", "codex", "grok"]: Btn { text: "Add " + a; clicked => { root.add-account(a, acc-name.text); acc-name.text = ""; } }
+                    for a in root.claude ? ["claude", "codex", "grok"] : ["codex", "grok"]: Btn { text: "Add " + a; clicked => { root.add-account(a, acc-name.text); acc-name.text = ""; } }
                 }
                 ScrollView {
                     VerticalLayout {
@@ -870,9 +925,11 @@ export component Main inherits Window {
                 Dim { text: root.phone-busy ? "Working..." : root.phone-note; wrap: word-wrap; }
             } }
 
-            if root.tab == 4: VerticalLayout {
+            if root.tab == 4: ScrollView { VerticalLayout {
                 alignment: start;
                 spacing: 10px;
+                padding-right: 8px;
+                Toggle { text: "Claude Code"; hint: "Off leaves Hermes as the only chat."; checked <=> root.claude; toggled => { root.claude-changed(); } }
                 Toggle { text: "Unattended mode"; hint: "Agents run commands without asking first."; checked <=> root.unattended; toggled => { root.settings-changed(); } }
                 if !root.linux: Toggle { text: "Watch for crashes"; hint: "Offer to hand a crashed program to your agent."; checked <=> root.crash-watch; toggled => { root.settings-changed(); } }
                 Toggle { text: root.linux ? "Start when I sign in" : "Start with Windows"; hint: "Starts hidden in the tray."; checked <=> root.autostart; toggled => { root.settings-changed(); } }
@@ -912,15 +969,18 @@ export component Main inherits Window {
                 }
                 HorizontalLayout {
                     spacing: 8px;
-                    Btn { text: "Claude desktop"; clicked => { root.get("claude-app"); } }
+                    if root.claude: Btn { text: "Claude desktop"; clicked => { root.get("claude-app"); } }
                     Btn { text: "ChatGPT desktop"; clicked => { root.get("chatgpt-app"); } }
-                    Btn { text: "Check for updates"; clicked => { root.check-update(); } }
                     Rectangle { }
                 }
-                Dim { text: "Version " + root.version; }
                 Dim { text: root.linux ? "Bind keys to: miniagent --launch, miniagent --console" : "Win+Ctrl+Shift+A launch   Win+Ctrl+X open   Win+Ctrl+` console"; wrap: word-wrap; }
+            } }
             }
-            }
+            Rectangle {
+                x: parent.width - 40px; y: 8px; width: 32px; height: 32px; border-radius: 3px;
+                background: shut.has-hover ? C.raised : transparent;
+                Image { x: 9px; y: 9px; width: 14px; height: 14px; source: @image-url("../assets/icons/close.svg"); colorize: C.text; }
+                shut := TouchArea { mouse-cursor: pointer; clicked => { root.tab = 5; } }
             }
         }
     }

@@ -48,7 +48,7 @@ Then open MiniAgent from the app launcher.
 
 Claude Code runs hidden and Mini shows the conversation, with Allow/Deny cards, past chats and a jump to the terminal. It uses your own Claude Code sign-in.
 
-The switch above the chat changes to Hermes, run hidden through `hermes acp`. It keeps its own model, memory and skills; set those up once in a terminal (`hermes setup`). Telegram and other messaging channels stay Hermes's own.
+The switch above the chat changes to Hermes, run hidden through `hermes acp`. It keeps its own model, memory and skills; set those up once in a terminal (`hermes setup`). Telegram and other messaging channels stay Hermes's own. For Hermes only, turn off **Claude Code** under Settings, General (`claude_off` in `config.json`).
 
 **Shortcuts**
 

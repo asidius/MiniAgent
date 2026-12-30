@@ -11,7 +11,7 @@ description: >
 ```bash
 bash replace.sh on       # install or update MiniAgent, then swap
 bash replace.sh status   # "replaced" or "stock"
-bash replace.sh off      # put Omarchy's panel back
+bash replace.sh off      # put the panel back: same bar spot, settings and autostart state
 ```
 
 `on` needs the user's sudo password if MiniAgent is missing or out of date. Run it in a terminal they can type into, and never ask for the password in chat.

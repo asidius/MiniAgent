@@ -6,7 +6,38 @@ here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 plugin=~/.config/omarchy/plugins/miniagent.agents
 bindings=~/.config/hypr/bindings.lua
 autostart=~/.config/autostart/miniagent.desktop
+saved=~/.local/state/miniagent/omarchy-panel.json
+shelljson=~/.config/omarchy/shell.json
 release=https://github.com/asidius/MiniAgent/releases/latest/download/miniagent-x86_64.pkg.tar.zst
+
+# Where the panel sits on the bar, with its settings, so "off" can put it back.
+remember() {
+  local file=$shelljson had=false
+  [[ -f $saved ]] && return 0
+  [[ -f $file ]] || file=${OMARCHY_PATH:-/usr/share/omarchy}/config/omarchy/shell.json
+  [[ -f $autostart ]] && had=true
+  mkdir -p "$(dirname "$saved")"
+  jq --argjson autostart "$had" '
+    [(.bar.layout // {}) | to_entries[] | .key as $section | (.value | to_entries[])
+      | select((.value.id? // .value) == "omarchy.agents")
+      | {section: $section, index: .key, entry: .value}] as $found
+    | ($found[0] // {}) + {autostart: $autostart}' "$file" >"$saved" 2>/dev/null ||
+    printf '{"autostart":%s}\n' "$had" >"$saved"
+}
+
+enable_panel() {
+  local section index key value
+  section=$(jq -r '.section // ""' "$saved" 2>/dev/null) || section=""
+  if [[ -z $section ]]; then
+    omarchy-plugin-enable omarchy.agents
+    return
+  fi
+  index=$(jq -r .index "$saved")
+  omarchy-plugin-enable omarchy.agents --section "$section" --index "$index"
+  while IFS=$'\t' read -r key value; do
+    omarchy-bar set omarchy.agents "$key" "$value" --json || echo "Could not restore the panel setting $key." >&2
+  done < <(jq -r '.entry | objects | del(.id) | to_entries[] | [.key, (.value | tojson)] | join("\t")' "$saved")
+}
 
 unbind() {
   [[ -f $bindings ]] && sed -i '/^-- miniagent >>>$/,/^-- miniagent <<<$/d' "$bindings"
@@ -30,6 +61,7 @@ on)
     pkill -x miniagent || true
   fi
   mkdir -p "$plugin" "$(dirname "$bindings")" "$(dirname "$autostart")"
+  remember
   cp "$here"/plugin/{manifest.json,BarWidget.qml} "$plugin/"
   omarchy-plugin-disable omarchy.agents
   omarchy-shell shell rescanPlugins
@@ -48,8 +80,11 @@ LUA
 off)
   omarchy-plugin-disable miniagent.agents || true
   rm -rf "$plugin"
-  omarchy-plugin-enable omarchy.agents
+  omarchy-shell shell rescanPlugins
+  enable_panel
   unbind
+  [[ $(jq -r .autostart "$saved" 2>/dev/null) == false ]] && rm -f "$autostart"
+  rm -f "$saved"
   hyprctl reload >/dev/null 2>&1 || true
   echo "Done. Omarchy's Agents panel is back."
   ;;

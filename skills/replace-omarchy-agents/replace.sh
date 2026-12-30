@@ -16,11 +16,18 @@ unbind() {
 case ${1:-on} in
 on)
   command -v omarchy-agent >/dev/null || { echo "This is not Omarchy." >&2; exit 1; }
-  if ! command -v miniagent >/dev/null; then
+  # Older builds lack the Usage page. Upgrading needs sudo, so only from a terminal.
+  latest=$(curl -fsS -o /dev/null -w '%{redirect_url}' "${release%/download/*}" 2>/dev/null | sed 's|.*/tag/v||') || latest=""
+  have=$(pacman -Q miniagent 2>/dev/null | awk '{sub(/-[^-]*$/, "", $2); print $2}') || have=""
+  old=false
+  [[ -t 0 && -n $have && -n $latest && $have != "$latest" ]] && old=true
+  if $old || ! command -v miniagent >/dev/null; then
     tmp=$(mktemp -d)
     curl -fL -o "$tmp/miniagent.pkg.tar.zst" "$release"
     sudo pacman -U "$tmp/miniagent.pkg.tar.zst"
     rm -rf "$tmp"
+    # A running copy keeps the old code; the next open starts the new one.
+    pkill -x miniagent || true
   fi
   mkdir -p "$plugin" "$(dirname "$bindings")" "$(dirname "$autostart")"
   cp "$here"/plugin/{manifest.json,BarWidget.qml} "$plugin/"

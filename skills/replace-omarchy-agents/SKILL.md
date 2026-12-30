@@ -9,12 +9,12 @@ description: >
 `replace.sh` beside this file does the whole job and is safe to run again.
 
 ```bash
-bash replace.sh on       # install MiniAgent if missing, then swap
+bash replace.sh on       # install or update MiniAgent, then swap
 bash replace.sh status   # "replaced" or "stock"
 bash replace.sh off      # put Omarchy's panel back
 ```
 
-`on` needs the user's sudo password if MiniAgent is not installed. Run it in a terminal they can type into, and never ask for the password in chat.
+`on` needs the user's sudo password if MiniAgent is missing or out of date. Run it in a terminal they can type into, and never ask for the password in chat.
 
 ## What changes
 

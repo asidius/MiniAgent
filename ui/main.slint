@@ -210,6 +210,8 @@ export component Main inherits Window {
     in property <string> speech;
     in-out property <string> work-dir;
     in property <bool> locked;
+    in property <bool> omarchy;
+    in property <bool> replaced;
     in-out property <bool> crash-watch;
     in-out property <bool> audit;
     in property <bool> has-password;
@@ -258,6 +260,12 @@ export component Main inherits Window {
     callback maximize();
     callback close-window();
     callback lock();
+    callback setup();
+    callback uninstall();
+    in property <bool> has-hermes;
+    in property <bool> signed;
+    property <bool> ready: root.has-hermes && root.locked && root.signed;
+    callback replace();
     callback set-key();
     callback install();
     callback settings-changed();
@@ -426,9 +434,16 @@ export component Main inherits Window {
                         Dim { text: root.date; font-weight: 700; }
                         Rectangle { height: 8px; Rectangle { x: 0; y: 6px; width: 48px; height: 2px; background: C.brand; } }
                         Display { text: "What are we doing today?"; font-size: 24px; }
-                        Dim { text: root.locked ? "Hermes works in the folder above and asks before it acts." : "Lock Hermes down in Settings before the first message."; wrap: word-wrap; }
+                        Dim { text: root.ready ? "Hermes works in the folder above and asks before it acts." : "Finish setup before the first message."; wrap: word-wrap; }
                         Rectangle { height: 8px; }
-                        for idea in ["Explain what is in this folder", "Find and fix a bug here", "Tidy these files, ask first"]: Rectangle {
+                        if !root.ready: VerticalLayout {
+                            spacing: 6px;
+                            Dim { text: (root.has-hermes ? "Done    " : "To do   ") + "Install Hermes"; }
+                            Dim { text: (root.locked ? "Done    " : "To do   ") + "Lock down"; }
+                            Dim { text: (root.signed ? "Done    " : "To do   ") + "Sign in to Claude"; }
+                            HorizontalLayout { alignment: start; Btn { text: "Continue setup"; primary: true; clicked => { root.setup(); } } }
+                        }
+                        for idea in root.ready ? ["Explain what is in this folder", "Find and fix a bug here", "Tidy these files, ask first"] : []: Rectangle {
                             height: 36px;
                             background: idea-touch.has-hover ? C.text : transparent;
                             Rectangle { y: parent.height - 1px; height: 1px; background: C.line; }
@@ -606,13 +621,13 @@ export component Main inherits Window {
                             Section { title: "LOCK"; }
                             Dim { wrap: word-wrap; text: root.locked
                                 ? (root.linux ? "Locked. Hermes sees only its own folder and the work folder, and asks before it acts." : "Locked. Hermes asks before it acts. Windows has no sandbox: an allowed command can reach your files.")
-                                : "Writes rules only an administrator can change: ask before acting, Claude by API key, no borrowed sign-ins."; color: root.locked ? C.dim : C.warn; }
+                                : "Writes rules only an administrator can change: ask before acting, Claude only, no borrowed sign-ins."; color: root.locked ? C.dim : C.warn; }
                             HorizontalLayout { alignment: start; Btn { text: root.locked ? "Apply again" : "Lock down"; primary: !root.locked; clicked => { root.lock(); } } }
                             Section { title: "CLAUDE"; }
-                            Dim { wrap: word-wrap; text: "Uses an Anthropic API key, billed per use. A Pro or Max sign-in is not for other apps. The key is typed in a terminal; MiniAgent never stores it."; }
+                            Dim { wrap: word-wrap; text: "Sign in: run hermes model in a terminal and pick Anthropic. Or set an API key, billed per use; it replaces a token saved in Hermes's .env. MiniAgent never stores either."; }
                             HorizontalLayout { alignment: start; Btn { text: "Set API key"; clicked => { root.set-key(); } } }
                             Section { title: "HERMES"; }
-                            Dim { wrap: word-wrap; text: "Runs the official installer. Run it again to update."; }
+                            Dim { wrap: word-wrap; text: "Installed on first run. Run again to update."; }
                             HorizontalLayout { alignment: start; Btn { text: "Install or update"; clicked => { root.install(); } } }
                         }
                         if root.tab == 2: VerticalLayout {
@@ -668,9 +683,20 @@ export component Main inherits Window {
                                 }
                                 Rectangle { }
                             }
+                            if root.omarchy: VerticalLayout {
+                                spacing: 10px;
+                                Section { title: "OMARCHY"; }
+                                Dim { wrap: word-wrap; text: root.replaced
+                                    ? "MiniAgent is your agent. Omarchy's agent commands, Agents panel and Omi open it instead."
+                                    : "Open MiniAgent instead of Omarchy's agent, Agents panel and Omi voice. Reversible, for your user only."; }
+                                HorizontalLayout { alignment: start; Btn { text: root.replaced ? "Restore Omarchy's agent" : "Replace Omarchy's agent"; clicked => { root.replace(); } } }
+                            }
                             Section { title: "WORK FOLDER"; }
                             LineEdit { placeholder-text: root.linux ? "Blank uses ~/Work" : "Blank uses %USERPROFILE%\\Work"; text <=> root.work-dir; edited => { root.settings-changed(); } }
                             Dim { wrap: word-wrap; text: root.linux ? "Bind keys to: miniagent --launch, miniagent --console" : "Win+Ctrl+Shift+A new chat   Win+Ctrl+X open   Win+Ctrl+` terminal"; }
+                            Section { title: "UNINSTALL"; }
+                            Dim { wrap: word-wrap; text: "Removes MiniAgent, Hermes, its sign-in, keys, chats and the lock rules. Your work folder stays. Asks first."; }
+                            HorizontalLayout { alignment: start; Btn { text: "Uninstall everything"; clicked => { root.uninstall(); } } }
                         }
                     }
                 }

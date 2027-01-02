@@ -8,7 +8,9 @@ mod config;
 mod crash;
 mod hermes;
 mod md;
+mod omarchy;
 mod sandbox;
+mod setup;
 mod shell;
 mod sys;
 #[cfg(not(windows))]
@@ -319,7 +321,7 @@ fn gateway(ui: &Main, s: &mut State, tx: &mpsc::Sender<Done>, verb: &str) {
 }
 
 fn env_stamp() -> Option<std::time::SystemTime> {
-    std::fs::metadata(sandbox::hermes_home().join(".env")).and_then(|m| m.modified()).ok()
+    [".env", ".anthropic_oauth.json"].iter().filter_map(|f| std::fs::metadata(sandbox::hermes_home().join(f)).and_then(|m| m.modified()).ok()).max()
 }
 
 fn show(ui: &Main) {
@@ -361,6 +363,10 @@ fn main() {
         ui.set_audit(s.cfg.audit);
         ui.set_has_password(audit::has_password());
         ui.set_locked(sandbox::locked());
+        ui.set_has_hermes(setup::installed());
+        ui.set_signed(setup::signed_in());
+        ui.set_omarchy(omarchy::present());
+        ui.set_replaced(omarchy::replaced());
         ui.set_crash_watch(s.cfg.crash_watch);
         ui.set_autostart(sys::autostart());
         ui.set_version(update::VERSION.into());
@@ -481,6 +487,15 @@ fn main() {
         });
     }
     on!(on_to_terminal, |ui, s| { terminal(&ui, &mut s); });
+    on!(on_replace, |ui, s| {
+        run_script(&ui, &s, omarchy::script(!omarchy::replaced()), "See the terminal.");
+    });
+    on!(on_setup, |ui, s| {
+        run_script(&ui, &s, setup::script(), "Follow the steps in the terminal.");
+    });
+    on!(on_uninstall, |ui, s| {
+        run_script(&ui, &s, setup::uninstall_script(), "Confirm in the terminal.");
+    });
     on!(on_lock, |ui, s| {
         run_script(&ui, &s, sandbox::lock_script(), "Enter your password in the terminal.");
     });
@@ -692,7 +707,12 @@ fn main() {
             // The lock is applied from a terminal, so look again now and then.
             if checked.elapsed() > Duration::from_secs(2) {
                 checked = std::time::Instant::now();
-                let relock = ui.get_locked() != sandbox::locked();
+                ui.set_replaced(omarchy::replaced());
+                ui.set_signed(setup::signed_in());
+                // A fresh install needs a Hermes started, as a new lock does.
+                let installed = setup::installed();
+                let relock = ui.get_locked() != sandbox::locked() || ui.get_has_hermes() != installed;
+                ui.set_has_hermes(installed);
                 // A new lock or API key needs a fresh Hermes.
                 let stamp = env_stamp();
                 if relock || (stamp != env_changed && !ui.get_busy()) {
@@ -779,6 +799,12 @@ fn main() {
     });
     if !std::env::args().any(|a| a == "--hidden") {
         show(&ui);
+        // First run: no Hermes yet, so install it without being asked.
+        if !setup::installed() {
+            run_script(&ui, &state.borrow(), setup::script(), "Hermes is missing. Installing it in the terminal.");
+            // The home screen shows what is left to do.
+            ui.set_tab(0);
+        }
     }
     slint::run_event_loop_until_quit().expect("event loop");
     stop_gateway(&mut state.borrow_mut());

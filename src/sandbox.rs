@@ -192,9 +192,10 @@ fi"#
 /// Hermes's own installer, as its README gives it.
 pub fn install_script() -> String {
     if cfg!(windows) {
-        format!("iex (irm https://hermesagent.com/install.ps1)\n{}", shell::PATH_FIX)
+        // No wizard: it could add a gateway service that runs outside the sandbox.
+        format!("& ([scriptblock]::Create((irm https://hermesagent.com/install.ps1))) -NonInteractive\n{}", shell::PATH_FIX)
     } else {
-        format!("command -v bwrap >/dev/null || sudo pacman -S --needed bubblewrap\ncurl -fsSL https://hermesagent.com/install.sh | bash\n{}", shell::SH_PATH)
+        format!("command -v bwrap >/dev/null || sudo pacman -S --needed bubblewrap\ncurl -fsSL https://hermesagent.com/install.sh | bash -s -- --non-interactive && {}", shell::SH_PATH)
     }
 }
 

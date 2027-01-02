@@ -7,9 +7,13 @@ Downloads: [latest release](https://github.com/asidius/MiniAgent/releases/latest
 ## Start
 
 1. Install: run `MiniAgent-Setup.exe`, or `sudo pacman -U miniagent-x86_64.pkg.tar.zst`.
-2. **Settings > Hermes > Install or update**.
-3. **Lock down**.
-4. **Set API key**.
+2. Open MiniAgent. If Hermes is missing, a terminal opens and sets it up:
+   - installs Hermes from [hermesagent.com](https://hermesagent.com) (its own setup wizard is skipped)
+   - locks it down (your password)
+   - opens `hermes model`: pick Anthropic and sign in, or paste an API key
+3. Send a message.
+
+Stopped part way? Press **Continue setup** on the home screen.
 
 ## Security
 
@@ -23,12 +27,23 @@ Downloads: [latest release](https://github.com/asidius/MiniAgent/releases/latest
 - The rules are in [assets/policy.yaml](assets/policy.yaml). MiniAgent will not start Hermes without them.
 - Use a project folder. Everything in it is readable, `.env` files included (reading those by tool is denied; an allowed command still can).
 - The network stays open. A command you allow can send what it can read.
-- Hermes keeps its API key in `~/.hermes`, which an allowed command can read. Set a spend limit on the key.
+- Hermes keeps your sign-in or API key in `~/.hermes`, which an allowed command can read. Set a spend limit on a key.
 - `hermes` started outside MiniAgent is not sandboxed.
+
+## Omarchy
+
+**Settings > General > Replace Omarchy's agent** (shown on Omarchy only). Omarchy's agent commands, Agents panel and Omi voice open MiniAgent instead. Log out and back in after. The same button restores them.
+
+It stops launches by name, not by full path, and running `hermes` or `claude` yourself still works.
 
 ## Claude
 
-Use an [Anthropic API key](https://console.anthropic.com). Anthropic does not allow other apps to route requests through a Free, Pro or Max sign-in ([terms](https://code.claude.com/docs/en/legal-and-compliance)).
+Either works:
+
+- **Your sign-in:** run `hermes model` in a terminal and pick Anthropic. Hermes keeps it in `~/.hermes`. Anthropic decides which plans and apps may use it ([terms](https://code.claude.com/docs/en/legal-and-compliance)).
+- **API key:** **Set API key**, from the [Anthropic console](https://console.anthropic.com). Billed per use.
+
+A Claude Code sign-in is not borrowed.
 
 ## Phone
 
@@ -37,6 +52,23 @@ Use an [Anthropic API key](https://console.anthropic.com). Anthropic does not al
 ## Audit log
 
 **Settings > General**. Needs a password. The log is encrypted; passwords and keys are masked by pattern, which can miss some.
+
+## Uninstall
+
+**Settings > General > Uninstall everything**. Type `YES` in the terminal. It removes Hermes (with its sign-in, keys, chats and settings), the lock rules, MiniAgent's data and MiniAgent, and undoes the Omarchy switch. Your work folder stays.
+
+System logging you set up: its Linux audit rule is removed; Windows Sysmon stays.
+
+Removing only the app (`pacman -R miniagent`, or Windows Apps) leaves the rest in place.
+
+By hand, on Linux, after **Restore Omarchy's agent** if you used it:
+
+```bash
+hermes uninstall --full --yes
+sudo rm /etc/hermes/config.yaml /etc/hermes/.env
+rm -rf ~/.config/MiniAgent ~/.config/autostart/miniagent.desktop
+sudo pacman -R miniagent
+```
 
 ## Build
 

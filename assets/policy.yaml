@@ -1,6 +1,6 @@
 # Written by MiniAgent. Only an administrator can change this file, and it wins
 # over ~/.hermes/config.yaml, --yolo and /yolo.
-# Claude only, straight to Anthropic, with your own API key.
+# Claude only, straight to Anthropic, with your own sign-in or API key.
 model:
   provider: anthropic
   base_url: https://api.anthropic.com
@@ -43,6 +43,7 @@ approvals:
     "read_file(path=*.key)": deny
     "read_file(path=*/.ssh/*)": deny
     "read_file(path=*/.hermes/auth.json)": deny
+    "read_file(path=*/.hermes/.anthropic_oauth.json)": deny
 # "Always allow" answers are not kept.
 command_allowlist: []
 hooks_auto_accept: false

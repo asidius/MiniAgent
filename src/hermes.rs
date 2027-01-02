@@ -182,7 +182,17 @@ fn tail(text: &str) -> String {
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
         if c == '\x1b' {
-            chars.by_ref().find(|c| c.is_ascii_alphabetic());
+            match chars.next() {
+                // Colours and cursor moves end with a letter or symbol.
+                Some('[') => { chars.by_ref().find(|c| ('@'..='~').contains(c)); }
+                // Titles and links end with a bell or ESC \.
+                Some(']') => {
+                    if chars.by_ref().find(|&c| c == '\x07' || c == '\x1b') == Some('\x1b') {
+                        chars.next();
+                    }
+                }
+                _ => {}
+            }
         } else {
             plain.push(c);
         }

@@ -21,11 +21,7 @@ fn has_credential(auth_json: &str, env: &str, oauth: bool) -> bool {
 
 /// Has Hermes a Claude sign-in or key? Only looks for one; never reads it out.
 pub fn signed_in() -> bool {
-    let home = if cfg!(windows) && std::env::var_os("HERMES_HOME").is_none() {
-        std::env::var_os("LOCALAPPDATA").map(|l| std::path::PathBuf::from(l).join("hermes")).unwrap_or_else(sandbox::hermes_home)
-    } else {
-        sandbox::hermes_home()
-    };
+    let home = sandbox::hermes_home();
     let read = |n: &str| std::fs::read_to_string(home.join(n)).unwrap_or_default();
     has_credential(&read("auth.json"), &read(".env"), home.join(".anthropic_oauth.json").is_file())
 }

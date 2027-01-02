@@ -28,7 +28,16 @@ pub fn locked() -> bool {
 }
 
 pub fn hermes_home() -> PathBuf {
-    std::env::var_os("HERMES_HOME").map(PathBuf::from).unwrap_or_else(|| config::home().join(".hermes"))
+    if let Some(home) = std::env::var_os("HERMES_HOME") {
+        return home.into();
+    }
+    // Where Hermes keeps it on Windows.
+    if cfg!(windows) {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            return PathBuf::from(local).join("hermes");
+        }
+    }
+    config::home().join(".hermes")
 }
 
 /// The work folder must not hand over the home folder or anything hidden in it.
@@ -41,6 +50,15 @@ pub fn check_work(work: &Path, home: &Path) -> Result<PathBuf, String> {
         return Err("Pick a project folder, not your home, a hidden folder or a system folder.".into());
     }
     Ok(w)
+}
+
+/// Nor may it contain, or sit inside, Hermes's own folder.
+fn apart(work: &Path, hermes: &Path) -> Result<(), String> {
+    let hermes = hermes.canonicalize().unwrap_or_else(|_| hermes.into());
+    if work.starts_with(&hermes) || hermes.starts_with(work) {
+        return Err("The work folder and Hermes's own folder must be separate.".into());
+    }
+    Ok(())
 }
 
 /// bwrap's arguments, up to the program. `tty` is for a terminal the user types in.
@@ -83,6 +101,7 @@ fn wrapped(work: &Path, extra: Option<&Path>, tty: bool) -> Result<Vec<String>, 
     let work = check_work(work, &home)?;
     let hermes = hermes_home();
     std::fs::create_dir_all(&hermes).map_err(|e| e.to_string())?;
+    apart(&work, &hermes)?;
     Ok(bwrap_args(&home, &hermes, &work, extra, tty, |n| std::env::var(n).ok()))
 }
 
@@ -213,6 +232,9 @@ mod tests {
         for bad in [home.clone(), home.join(".ssh"), home.parent().unwrap().into(), "/etc".into()] {
             assert!(check_work(&bad, &home).is_err(), "{bad:?}");
         }
+        assert!(apart(&home.join("Work"), &home.join("Work/a")).is_err());
+        assert!(apart(&home.join("Work/a"), &home.join("Work")).is_err());
+        assert!(apart(&home.join("Work"), &home.join(".hermes")).is_ok());
         let _ = std::fs::remove_dir_all(home);
     }
 

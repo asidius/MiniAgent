@@ -119,6 +119,7 @@ component Plain inherits TextInput {
 component Code inherits Rectangle {
     in property <Block> block;
     property <bool> copied;
+    Timer { interval: 2s; running: root.copied; triggered => { root.copied = false; } }
     background: C.side;
     border-radius: 3px;
     border-width: 1px;
@@ -663,7 +664,7 @@ export component Main inherits Window {
                             if !root.has-password: HorizontalLayout {
                                 spacing: 8px;
                                 secret := LineEdit { placeholder-text: "New log password (8 or more)"; input-type: password; horizontal-stretch: 1; }
-                                Btn { text: "Set password"; clicked => { root.set-password(secret.text); secret.text = ""; } }
+                                Btn { text: "Set password"; clicked => { root.set-password(secret.text); if (secret.text.character-count >= 8) { secret.text = ""; } } }
                             }
                             Toggle { text: "Audit log"; hint: "Encrypted record of what Hermes is told and says."; checked <=> root.audit; toggled => { root.settings-changed(); } }
                             HorizontalLayout {

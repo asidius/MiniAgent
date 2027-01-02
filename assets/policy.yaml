@@ -44,6 +44,16 @@ approvals:
     "read_file(path=*/.ssh/*)": deny
     "read_file(path=*/.hermes/auth.json)": deny
     "read_file(path=*/.hermes/.anthropic_oauth.json)": deny
+    "write_file(path=*/.hermes/*)": deny
+    "write_file(path=*/.ssh/*)": deny
+    "write_file(path=*.env)": deny
+    "write_file(path=*.pem)": deny
+    "write_file(path=*.key)": deny
+    "patch(path=*/.hermes/*)": deny
+    "patch(path=*/.ssh/*)": deny
+    "patch(path=*.env)": deny
+    "patch(path=*.pem)": deny
+    "patch(path=*.key)": deny
 # "Always allow" answers are not kept.
 command_allowlist: []
 hooks_auto_accept: false

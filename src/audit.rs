@@ -69,7 +69,7 @@ pub fn purge(days: Option<u64>) -> Result<String, String> {
         .map(|f| f.1)
         .collect();
     // The page holds copies of everything, so it always goes.
-    doomed.extend([dir().join("audit.html"), dir().join("hermes-export.tmp")]);
+    doomed.extend([dir().join("audit.html")]);
     if days.is_none() {
         doomed.push(dir().join("key.json"));
         *SEALER.lock().unwrap() = None;
@@ -90,7 +90,7 @@ pub fn purge(days: Option<u64>) -> Result<String, String> {
 pub fn purge_system() -> Result<String, String> {
     let _ = fs::remove_file(dir().join("audit.html"));
     if !cfg!(windows) {
-        sys::terminal("sudo sh -c 'rm -f /var/log/audit/audit.log.*; : > /var/log/audit/audit.log' && echo 'System log emptied.'", &config::home(), false)?;
+        sys::terminal("read -rp 'This empties the audit log for the WHOLE computer, not only MiniAgent. Type YES: ' a; [ \"$a\" = YES ] && sudo sh -c 'rm -f /var/log/audit/audit.log.*; : > /var/log/audit/audit.log' && echo 'System log emptied.'", &config::home(), false)?;
         return Ok("Enter your password in that window.".into());
     }
     let inner = crate::shell::encode("wevtutil cl Microsoft-Windows-Sysmon/Operational");
@@ -122,7 +122,10 @@ pub fn note(agent: &str, way: &str, line: &str) {
         return;
     }
     let ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-    let mut sealer = SEALER.lock().unwrap();
+    let mut sealer = SEALER.lock().unwrap_or_else(|e| e.into_inner());
+    if !dir().join("key.json").exists() {
+        *sealer = None;
+    }
     if sealer.is_none() {
         *sealer = key().as_ref().and_then(vault::Sealer::new);
     }
@@ -180,16 +183,20 @@ fn history_rows(export: &str) -> Vec<Value> {
 }
 
 fn hermes_rows() -> Result<Vec<Value>, String> {
-    let _ = fs::create_dir_all(dir());
-    let file = dir().join("hermes-export.tmp");
-    let _ = fs::remove_file(&file);
+    // Only this scratch folder goes into the sandbox, never the logs or their key.
+    let scratch = config::dir().join("export");
+    let _ = fs::remove_dir_all(&scratch);
+    fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
+    let file = scratch.join("sessions.jsonl");
     let path = file.to_string_lossy().into_owned();
-    let mut c = crate::sandbox::hermes(&["sessions", "export", &path], &config::Config::load().work_dir(), Some(&dir()))?;
+    let mut c = crate::sandbox::hermes(&["sessions", "export", &path], &config::Config::load().work_dir(), Some(&scratch))?;
     let ran = c.output();
-    let text = fs::read_to_string(&file);
-    let _ = fs::remove_file(&file);
+    // A link planted there must not be followed.
+    let plain = fs::symlink_metadata(&file).is_ok_and(|m| m.is_file());
+    let text = plain.then(|| fs::read_to_string(&file));
+    let _ = fs::remove_dir_all(&scratch);
     match (ran, text) {
-        (Ok(o), Ok(t)) if o.status.success() => Ok(history_rows(&t)),
+        (Ok(o), Some(Ok(t))) if o.status.success() => Ok(history_rows(&t)),
         _ => Err("Hermes history not included (Hermes missing or export failed).".into()),
     }
 }

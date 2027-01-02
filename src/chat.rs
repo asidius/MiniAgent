@@ -44,11 +44,20 @@ impl Session {
         let mut c = crate::sandbox::hermes(&["acp"], dir, None)?;
         c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = c.spawn().map_err(|e| format!("Could not start Hermes ({e}). See Settings, Hermes."))?;
-        let (stdin, stdout, mut stderr) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
+        let (stdin, stdout, stderr) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
         let errors = std::thread::spawn(move || {
-            let mut s = String::new();
-            let _ = stderr.read_to_string(&mut s);
-            s.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n")
+            // Only the last lines are kept, however much Hermes prints.
+            let mut last = std::collections::VecDeque::new();
+            let mut reader = BufReader::new(stderr);
+            let mut line = Vec::new();
+            while reader.by_ref().take(4096).read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+                last.push_back(String::from_utf8_lossy(&line).trim_end().to_string());
+                if last.len() > 3 {
+                    last.pop_front();
+                }
+                line.clear();
+            }
+            Vec::from(last).join("\n")
         });
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {

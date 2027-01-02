@@ -26,7 +26,7 @@ jobs:
           tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v1.0." --jq '.[].ref')
           last=$(printf '%s\n' "$tags" | sed 's/.*\.//' | sort -n | tail -n1)
           echo "version=1.0.$(( ${last:--1} + 1 ))" >> "$GITHUB_OUTPUT"
-      - run: cargo test
+      - run: cargo test --locked
       - run: cargo build --release --target x86_64-pc-windows-gnu
         env:
           MINIAGENT_VERSION: ${{ steps.v.outputs.version }}

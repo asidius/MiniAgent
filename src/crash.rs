@@ -32,7 +32,7 @@ pub fn latest() -> Option<Crash> {
 }
 
 pub fn prompt(c: &Crash) -> String {
-    format!("Use the diagnose-crash skill: {} crashed (faulting module {}, exception {}, event record {}). Change nothing without asking.", c.app, c.module, c.code, c.record)
+    format!("{} crashed (faulting module {}, exception {}, event record {}). Find the likely cause from the Windows event log. Change nothing without asking.", c.app, c.module, c.code, c.record)
 }
 
 #[cfg(test)]

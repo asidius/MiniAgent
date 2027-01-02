@@ -26,7 +26,7 @@ Section
   Exec '"$INSTDIR\MiniAgent.exe"'
 SectionEnd
 
-; Settings, accounts and ~\.agents are kept.
+; Settings are kept.
 Section Uninstall
   nsExec::Exec 'taskkill /IM MiniAgent.exe /F'
   Delete "$INSTDIR\MiniAgent.exe"

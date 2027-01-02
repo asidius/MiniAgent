@@ -65,6 +65,8 @@ pub fn parse(line: &str) -> Vec<Ev> {
             match u["sessionUpdate"].as_str().unwrap_or_default() {
                 "agent_message_chunk" => text().map(Ev::Delta).into_iter().collect(),
                 "user_message_chunk" => text().map(Ev::User).into_iter().collect(),
+                // The approval card already shows what is being asked about.
+                "tool_call" if u["toolCallId"].as_str().is_some_and(|i| i.starts_with("perm-check")) => vec![],
                 "tool_call" => vec![Ev::Tool(u["title"].as_str().unwrap_or("Using a tool").to_string())],
                 _ => vec![],
             }
@@ -79,9 +81,11 @@ pub fn parse(line: &str) -> Vec<Ev> {
                 }
             }
             let choices = params["options"].as_array().into_iter().flatten()
+                // One call at a time: "for session" and "always" are not offered.
                 .filter_map(|o| Some((o["optionId"].as_str()?.to_string(), o["name"].as_str()?.to_string())))
+                .filter(|(id, _)| id == "allow_once" || id == "deny")
                 .collect();
-            vec![Ev::Ask { id: v["id"].to_string(), tool: String::new(), what, input: Value::Null, choices }]
+            vec![Ev::Ask { id: v["id"].to_string(), what, choices }]
         }
         Some(_) if !v["id"].is_null() => vec![Ev::Unsupported(v["id"].to_string())],
         Some(_) => vec![],
@@ -114,20 +118,10 @@ pub fn program() -> PathBuf {
     "hermes".into()
 }
 
-pub fn command(unattended: bool) -> Command {
-    let mut c = Command::new(program());
-    c.arg("acp");
-    if unattended {
-        c.arg("--yolo");
-    }
-    c
-}
-
 /// Past chats for a folder, newest first: (id, title). Asks a short-lived Hermes.
 pub fn history(dir: &Path) -> Result<Vec<(String, String)>, String> {
-    let mut c = command(false);
-    c.current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    crate::chat::hide(&mut c);
+    let mut c = crate::sandbox::hermes(&["acp"], dir, None)?;
+    c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = c.spawn().map_err(|e| format!("Could not start Hermes ({e})."))?;
     let (mut stdin, stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
     let _ = writeln!(stdin, "{}", hello());
@@ -149,20 +143,19 @@ pub fn history(dir: &Path) -> Result<Vec<(String, String)>, String> {
     out
 }
 
-pub fn delete(id: &str) -> Result<(), String> {
+pub fn delete(id: &str, dir: &Path) -> Result<(), String> {
     if id.starts_with('-') {
         return Err("That chat has an unexpected name.".into());
     }
-    let mut c = Command::new(program());
-    c.args(["sessions", "delete", id, "--yes"]).stdin(Stdio::null());
-    crate::chat::hide(&mut c);
+    let mut c = crate::sandbox::hermes(&["sessions", "delete", id, "--yes"], dir, None)?;
+    c.stdin(Stdio::null());
     match c.output() {
         Ok(o) if o.status.success() => Ok(()),
         _ => Err("Hermes could not delete that chat.".into()),
     }
 }
 
-/// Run `hermes gateway <verb>` hidden and return what it printed.
+/// Run a Hermes command outside the sandbox, only to manage the gateway itself.
 pub fn gateway(verb: &str) -> String {
     // A file rather than a pipe: a gateway it starts would hold a pipe open for good.
     // In the app's own folder: a name in /tmp is shared by every user of the PC.
@@ -172,67 +165,15 @@ pub fn gateway(verb: &str) -> String {
         let out = std::fs::File::create(&log)?;
         let mut c = Command::new(program());
         c.args(["gateway", verb]).env("PYTHONIOENCODING", "utf-8").env("NO_COLOR", "1")
+            .env("HERMES_MANAGED_DIR", crate::sandbox::managed_dir())
             .stdin(Stdio::null()).stderr(out.try_clone()?).stdout(out);
         crate::chat::hide(&mut c);
         c.status().map(|_| ())
     };
     match run() {
         Ok(()) => tail(&std::fs::read_to_string(&log).unwrap_or_default()),
-        Err(e) => format!("Could not run Hermes ({e}). Install it on the Agents tab."),
+        Err(e) => format!("Could not run Hermes ({e}). Install it under Settings, Hermes."),
     }
-}
-
-/// A command Hermes runs itself when you send /name from Telegram or another channel.
-fn hermes(args: &[&str]) -> Result<String, String> {
-    let mut c = Command::new(program());
-    c.args(args).env("PYTHONIOENCODING", "utf-8").env("NO_COLOR", "1").stdin(Stdio::null());
-    crate::chat::hide(&mut c);
-    match c.output() {
-        Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).into_owned()),
-        Ok(o) => Err(tail(&String::from_utf8_lossy(if o.stderr.is_empty() { &o.stdout } else { &o.stderr }))),
-        Err(e) => Err(format!("Could not run Hermes ({e}). Install it on the Agents tab.")),
-    }
-}
-
-/// (name, command) of every phone command. None set up is an empty list.
-pub fn phone_commands() -> Vec<(String, String)> {
-    hermes(&["config", "get", "quick_commands", "--json"]).map(|t| commands_in(&t)).unwrap_or_default()
-}
-
-fn commands_in(text: &str) -> Vec<(String, String)> {
-    let v: Value = text.find('{').and_then(|i| serde_json::from_str(&text[i..]).ok()).unwrap_or(Value::Null);
-    v.as_object().into_iter().flatten()
-        .filter_map(|(name, c)| Some((name.clone(), c["command"].as_str().or_else(|| c["target"].as_str())?.to_string())))
-        .collect()
-}
-
-/// A name Telegram accepts, without the slash.
-pub fn command_name(name: &str) -> Option<String> {
-    let n = name.trim().trim_start_matches('/').to_lowercase();
-    (!n.is_empty() && n.len() <= 32 && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')).then_some(n)
-}
-
-pub fn add_command(name: &str, command: &str) -> Result<(), String> {
-    let name = command_name(name).ok_or("Use letters, numbers or _ for the name.")?;
-    let command = command.trim();
-    if command.is_empty() || command.starts_with('-') {
-        return Err("Type the command to run.".into());
-    }
-    let key = format!("quick_commands.{name}");
-    hermes(&["config", "set", &format!("{key}.type"), "exec"])?;
-    hermes(&["config", "set", &format!("{key}.command"), command]).map(|_| ())
-}
-
-pub fn remove_command(name: &str) -> Result<(), String> {
-    let name = command_name(name).ok_or("That command has an unexpected name.")?;
-    hermes(&["config", "unset", &format!("quick_commands.{name}")]).map(|_| ())
-}
-
-/// /shutdown with a minute's grace, and /cancel to stop it.
-pub fn add_power_commands() -> Result<(), String> {
-    let (off, stop) = if cfg!(windows) { ("shutdown /s /t 60", "shutdown /a") } else { ("shutdown +1", "shutdown -c") };
-    add_command("shutdown", off)?;
-    add_command("cancel", stop)
 }
 
 /// The last lines, without colour codes.
@@ -271,19 +212,13 @@ mod tests {
     }
 
     #[test]
-    fn reads_phone_commands() {
-        assert_eq!(commands_in(r#"{"cancel":{"type":"exec","command":"shutdown -c"}}"#), [("cancel".to_string(), "shutdown -c".to_string())]);
-        assert!(commands_in("").is_empty());
-        assert_eq!(command_name("/Shut_down").as_deref(), Some("shut_down"));
-        assert!(command_name("a.b").is_none() && command_name("-x").is_none());
-    }
-
-    #[test]
     fn reads_acp() {
         assert_eq!(parse(r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"h1"}}"#), [Ev::Ready(Some("h1".into()))]);
         assert_eq!(parse(r#"{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"yo"}}}}"#), [Ev::Delta("yo".into())]);
         let ask = parse(r#"{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"toolCall":{"title":"rm x"},"options":[{"optionId":"deny","name":"Deny","kind":"reject_once"}]}}"#);
         assert!(matches!(&ask[..], [Ev::Ask { id, choices, .. }] if id == "7" && choices[0].0 == "deny"));
+        let ask = parse(r#"{"id":8,"method":"session/request_permission","params":{"options":[{"optionId":"allow_always","name":"Always"},{"optionId":"allow_once","name":"Allow once"}]}}"#);
+        assert!(matches!(&ask[..], [Ev::Ask { choices, .. }] if choices.len() == 1 && choices[0].0 == "allow_once"));
         assert_eq!(answer("7", Some("deny"))["id"], 7);
         assert_eq!(parse(r#"{"jsonrpc":"2.0","id":10,"result":{"stopReason":"end_turn"}}"#), [Ev::Done(None)]);
         assert_eq!(parse(r#"{"jsonrpc":"2.0","id":10,"error":{"code":-1,"message":"no model"}}"#), [Ev::Done(Some("no model".into()))]);

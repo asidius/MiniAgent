@@ -1,6 +1,6 @@
 //! Audit log: what MiniAgent sends and receives, Hermes's own history, and the
 //! operating system's record of programs and connections, shown on one page.
-use crate::{config, hermes, sys, vault};
+use crate::{config, sys, vault};
 use serde_json::{json, Value};
 use std::{fs, io::Write, path::PathBuf, process::Command, sync::atomic::{AtomicBool, Ordering}, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
 
@@ -93,7 +93,7 @@ pub fn purge_system() -> Result<String, String> {
         sys::terminal("sudo sh -c 'rm -f /var/log/audit/audit.log.*; : > /var/log/audit/audit.log' && echo 'System log emptied.'", &config::home(), false)?;
         return Ok("Enter your password in that window.".into());
     }
-    let inner = crate::agents::encode("wevtutil cl Microsoft-Windows-Sysmon/Operational");
+    let inner = crate::shell::encode("wevtutil cl Microsoft-Windows-Sysmon/Operational");
     let mut c = Command::new("powershell");
     c.args(["-NoProfile", "-Command", &format!("Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList '-EncodedCommand','{inner}'")]);
     hide(&mut c);
@@ -183,9 +183,8 @@ fn hermes_rows() -> Result<Vec<Value>, String> {
     let _ = fs::create_dir_all(dir());
     let file = dir().join("hermes-export.tmp");
     let _ = fs::remove_file(&file);
-    let mut c = Command::new(hermes::program());
-    c.args(["sessions", "export"]).arg(&file);
-    hide(&mut c);
+    let path = file.to_string_lossy().into_owned();
+    let mut c = crate::sandbox::hermes(&["sessions", "export", &path], &config::Config::load().work_dir(), Some(&dir()))?;
     let ran = c.output();
     let text = fs::read_to_string(&file);
     let _ = fs::remove_file(&file);
@@ -276,7 +275,7 @@ fn auditd_rows(raw: &str) -> Vec<Value> {
 fn system_rows() -> Result<Vec<Value>, String> {
     let mut c = if cfg!(windows) {
         let mut c = Command::new("powershell");
-        c.args(["-NoProfile", "-EncodedCommand", &crate::agents::encode(WINDOWS_READ)]);
+        c.args(["-NoProfile", "-EncodedCommand", &crate::shell::encode(WINDOWS_READ)]);
         c
     } else {
         // Audit records are root's to read; this asks for the password.
@@ -294,16 +293,14 @@ fn system_rows() -> Result<Vec<Value>, String> {
     Ok(rows)
 }
 
-/// The page in the app's own fonts and art, all inside the one file.
+/// The page in the app's own fonts, all inside the one file.
 fn page(data: &str) -> String {
     use base64::{engine::general_purpose::STANDARD, Engine};
-    let assets: [(&str, &[u8]); 6] = [
+    let assets: [(&str, &[u8]); 4] = [
         ("__MONO__", include_bytes!("../assets/JetBrainsMono-Regular.ttf")),
         ("__BOLD__", include_bytes!("../assets/JetBrainsMono-Bold.ttf")),
         ("__SERIF__", include_bytes!("../assets/PlayfairDisplay-Black.ttf")),
-        ("__GRAIN__", include_bytes!("../assets/grain.png")),
-        ("__MARK__", include_bytes!("../assets/mark.png")),
-        ("__ART__", include_bytes!("../assets/art/reader.png")),
+        ("__MARK__", include_bytes!("../assets/icon.png")),
     ];
     let page = assets.iter().fold(include_str!("../assets/audit.html").to_string(), |p, (name, bytes)| p.replace(name, &STANDARD.encode(bytes)));
     // Logged text goes in last, so it is never treated as a placeholder.
@@ -358,7 +355,7 @@ pub fn set_up_system() -> Result<String, String> {
         sys::terminal(LINUX_SETUP, &config::home(), false)?;
         return Ok("Enter your password in that window.".into());
     }
-    let inner = crate::agents::encode(WINDOWS_SETUP);
+    let inner = crate::shell::encode(WINDOWS_SETUP);
     // The SID is taken before elevating, in case the administrator is another account.
     let outer = format!(
         "$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -367,7 +364,7 @@ $e = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($s))
 Start-Process powershell -Verb RunAs -ArgumentList '-NoExit','-EncodedCommand',$e"
     );
     let mut c = Command::new("powershell");
-    c.args(["-NoProfile", "-EncodedCommand", &crate::agents::encode(&outer)]);
+    c.args(["-NoProfile", "-EncodedCommand", &crate::shell::encode(&outer)]);
     hide(&mut c);
     c.spawn().map_err(|e| format!("Could not start setup ({e})."))?;
     Ok("Accept the administrator prompt.".into())

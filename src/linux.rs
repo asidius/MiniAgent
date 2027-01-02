@@ -33,9 +33,8 @@ impl ksni::Tray for Tray {
         }
         vec![
             item("Open MiniAgent", || Event::Show),
-            item("Launch default agent", || Event::Launch),
-            item("Agent console", || Event::Console),
-            item("Refresh usage", || Event::Refresh),
+            item("New chat", || Event::Launch),
+            item("Hermes terminal", || Event::Console),
             ksni::MenuItem::Separator,
             item("Quit", || Event::Quit),
         ]
@@ -129,25 +128,8 @@ pub fn release() {
 
 pub fn events(handler: impl Fn(Event) + Send + Sync + 'static) {
     let handler: Handler = Arc::new(handler);
-    // On Omarchy the bar button stands in for the tray icon, so there is only
-    // one. Watched, because the swap can be made while the app is running.
-    let in_bar = || crate::config::home().join(".config/omarchy/plugins/miniagent.agents/manifest.json").is_file();
-    let h = handler.clone();
-    let spawn = move || Tray(h.clone()).assume_sni_available(true).spawn().ok();
-    let mut tray = if in_bar() { None } else { spawn() };
-    TRAY.store(in_bar() || tray.is_some(), Ordering::Relaxed);
-    std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_secs(5));
-        tray = match (in_bar(), tray.take()) {
-            (true, Some(t)) => {
-                t.shutdown().wait();
-                None
-            }
-            (false, None) => spawn(),
-            (_, t) => t,
-        };
-        TRAY.store(in_bar() || tray.is_some(), Ordering::Relaxed);
-    });
+    let tray = Tray(handler.clone()).assume_sni_available(true).spawn().ok();
+    TRAY.store(tray.is_some(), Ordering::Relaxed);
     let path = socket();
     let _ = std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")));
     let _ = std::fs::remove_file(&path);

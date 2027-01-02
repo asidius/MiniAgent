@@ -1,0 +1,56 @@
+# Written by MiniAgent. Only an administrator can change this file, and it wins
+# over ~/.hermes/config.yaml, --yolo and /yolo.
+# Claude only, straight to Anthropic, with your own API key.
+model:
+  provider: anthropic
+  base_url: https://api.anthropic.com
+fallback_providers: []
+auth:
+  # Leave Claude Code's sign-in alone.
+  adopt_external_logins: false
+approvals:
+  mode: manual
+  cron_mode: deny
+  single_query_mode: deny
+  unattended_mode: deny
+  # The strictest matching rule wins. "ask" needs a person every time.
+  tools:
+    terminal: ask
+    execute_code: ask
+    process_manage: ask
+    write_file: ask
+    patch: ask
+    skill_manage: ask
+    delegate_task: ask
+    cronjob_manage: ask
+    computer_use: ask
+    "browser_*": ask
+    "web_*": ask
+    x_search: ask
+    send_message: ask
+    "discord*": ask
+    "image_*": ask
+    "video_*": ask
+    "xai_*": ask
+    vision_analyze: ask
+    "drive_*": ask
+    "manage_*": ask
+    "kanban_*": ask
+    "mcp_*": ask
+    "read_file(path=*.env)": deny
+    "read_file(path=*.env.*)": deny
+    "read_file(path=*.pem)": deny
+    "read_file(path=*.key)": deny
+    "read_file(path=*/.ssh/*)": deny
+    "read_file(path=*/.hermes/auth.json)": deny
+# "Always allow" answers are not kept.
+command_allowlist: []
+hooks_auto_accept: false
+plugins:
+  auto_apply: false
+telemetry:
+  shared_metrics:
+    enabled: false
+    send: false
+updates:
+  check: false

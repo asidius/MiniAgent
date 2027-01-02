@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=MiniAgent
-Comment=Coding agent hub
+Comment=Sandboxed desktop app for Hermes Agent
 Exec=/usr/bin/miniagent
 Icon=miniagent
 Categories=Development;

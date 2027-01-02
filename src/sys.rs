@@ -8,7 +8,6 @@ pub enum Event {
     Balloon,
     Launch,
     Console,
-    Refresh,
     Quit,
 }
 
@@ -72,7 +71,7 @@ pub fn terminal(script: &str, dir: &Path, console: bool) -> Result<(), String> {
         return crate::linux::terminal(script, dir);
     }
     #[allow(unreachable_code)]
-    let code = crate::agents::encode(script);
+    let code = crate::shell::encode(script);
     let ps = ["powershell", "-NoLogo", "-NoExit", "-ExecutionPolicy", "RemoteSigned", "-EncodedCommand", &code];
     // Windows Terminal splits its command line at semicolons.
     let d = dir.to_string_lossy().replace(';', "\\;");
@@ -212,7 +211,7 @@ mod win {
 
     unsafe fn menu(hwnd: HWND) {
         let m = CreatePopupMenu();
-        for (id, text) in [(1, "Open MiniAgent"), (2, "Launch default agent"), (3, "Agent console"), (4, "Refresh usage"), (5, "Quit")] {
+        for (id, text) in [(1, "Open MiniAgent"), (2, "New chat"), (3, "Hermes terminal"), (5, "Quit")] {
             AppendMenuW(m, MF_STRING, id, wide(text).as_ptr());
         }
         let mut p = POINT { x: 0, y: 0 };
@@ -224,7 +223,6 @@ mod win {
             1 => emit(Event::Show),
             2 => emit(Event::Launch),
             3 => emit(Event::Console),
-            4 => emit(Event::Refresh),
             5 => emit(Event::Quit),
             _ => {}
         }
@@ -235,7 +233,7 @@ mod win {
             WM_TRAY => match l as u32 {
                 WM_LBUTTONUP => emit(Event::Show),
                 NIN_BALLOONUSERCLICK => emit(Event::Balloon),
-                WM_MBUTTONUP => emit(Event::Refresh),
+                WM_MBUTTONUP => emit(Event::Show),
                 WM_RBUTTONUP => menu(hwnd),
                 _ => {}
             },

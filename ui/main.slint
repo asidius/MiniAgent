@@ -2,20 +2,11 @@ import { LineEdit, ScrollView } from "std-widgets.slint";
 import "../assets/JetBrainsMono-Regular.ttf";
 import "../assets/JetBrainsMono-Bold.ttf";
 import "../assets/PlayfairDisplay-Black.ttf";
-import "../assets/MiniKana.otf";
 
 export struct Block { kind: int, text: string, mark: string }
 export struct ChatRow { kind: int, text: string, blocks: [Block] }
 export struct ChoiceRow { id: string, name: string }
 export struct PastRow { id: string, title: string }
-export struct MeterRow { title: string, detail: string, used: float }
-export struct PhoneRow { name: string, command: string }
-export struct ModelRow { name: string, server: string }
-export struct AccountRow { agent: string, name: string, label: string, active: bool }
-export struct OmAct { id: string, label: string, primary: bool, agent: string, arg: string }
-export struct OmLine { title: string, sub: string, status: string, meters: [MeterRow], acts: [OmAct] }
-// `add` is the sign-in action for agents that take accounts.
-export struct AgentRow { id: string, name: string, installed: bool, is-default: bool, can-install: bool, add: string, lines: [OmLine] }
 
 global C {
     out property <color> bg: #101010;
@@ -30,7 +21,6 @@ global C {
     out property <color> ink: #121212;
     out property <color> tint: #2b2b29;
     out property <color> warn: #e0b866;
-    out property <color> art: #5a5a5a; // one grey for Mini and the Japanese lettering
 }
 
 component T inherits Text { color: C.text; font-size: 13px; vertical-alignment: center; overflow: elide; }
@@ -42,51 +32,12 @@ component Display inherits Text {
     font-weight: 900;
 }
 
-component Kana inherits VerticalLayout {
-    in property <color> ink: C.dim;
-    in property <length> size: 12px;
-    alignment: start;
-    for c in ["ミ", "ニ", "エ", "ー", "ジ", "ェ", "ン", "ト"]: Text {
-        // The long-vowel mark stands upright when written downwards.
-        text: c == "ー" ? "|" : c;
-        color: root.ink;
-        font-family: "Noto Serif CJK JP";
-        font-size: root.size;
-        horizontal-alignment: center;
-        height: root.size * 1.25;
-    }
-}
-
-component Jp inherits Text { font-family: "Noto Serif CJK JP"; color: C.dim; font-size: 12px; vertical-alignment: center; }
-
-// Printer's furniture: corner ticks, numbered headings, a barcode and crosses.
-component Ticks inherits Rectangle {
-    Rectangle { x: 0; y: 0; width: 7px; height: 1px; background: C.dim; }
-    Rectangle { x: 0; y: 0; width: 1px; height: 7px; background: C.dim; }
-    Rectangle { x: parent.width - 7px; y: parent.height - 1px; width: 7px; height: 1px; background: C.dim; }
-    Rectangle { x: parent.width - 1px; y: parent.height - 7px; width: 1px; height: 7px; background: C.dim; }
-}
 component Section inherits Rectangle {
-    in property <string> number;
     in property <string> title;
     height: 14px;
-    Text { x: 0; text: root.number; color: C.dim.with-alpha(0.6); font-size: 9px; vertical-alignment: center; height: parent.height; }
-    title-text := Text { x: 20px; text: root.title; color: C.dim; font-size: 9px; letter-spacing: 2px; vertical-alignment: center; height: parent.height; }
+    title-text := Text { x: 0px; text: root.title; color: C.dim; font-size: 9px; letter-spacing: 2px; vertical-alignment: center; height: parent.height; }
     Rectangle { x: title-text.x + title-text.preferred-width + 8px; y: 7px; width: max(0px, parent.width - self.x); height: 1px; background: C.line; }
 }
-component Barcode inherits Rectangle {
-    height: 10px;
-    for bar[i] in [2, 1, 3, 1, 1, 2, 1, 3, 2, 1, 1, 3, 1, 2, 2, 1, 3, 1, 1, 2, 3, 1, 2, 1, 1, 3, 2, 1]: Rectangle {
-        x: i * 5px; width: bar * 1px; height: parent.height; background: C.dim.with-alpha(0.55);
-    }
-}
-component Cross inherits Rectangle {
-    width: 11px;
-    height: 11px;
-    Rectangle { y: 5px; height: 1px; background: C.dim.with-alpha(0.6); }
-    Rectangle { x: 5px; width: 1px; background: C.dim.with-alpha(0.6); }
-}
-
 component Btn inherits Rectangle {
     in property <string> text;
     in property <bool> primary;
@@ -125,45 +76,6 @@ component Card inherits Rectangle {
     border-radius: 3px;
     border-width: 1px;
     border-color: selected ? C.accent.with-alpha(0.6) : C.line;
-}
-
-// One account, provider or local model: its limits and what can be done with it.
-component LineView inherits VerticalLayout {
-    in property <OmLine> line;
-    in property <bool> busy;
-    callback act(OmAct);
-    spacing: 6px;
-    if root.line.title != "": T { text: root.line.title; font-weight: 700; }
-    if root.line.sub != "": Dim { text: root.line.sub; }
-    if root.line.status != "": Dim { text: root.line.status; color: C.warn; wrap: word-wrap; }
-    for m in root.line.meters: VerticalLayout {
-        spacing: 3px;
-        HorizontalLayout {
-            Dim { text: m.title; horizontal-stretch: 1; }
-            Dim { text: m.detail; }
-        }
-        if m.used >= 0: Rectangle {
-            height: 5px; background: C.line; border-radius: 3px;
-            Rectangle { x: 0; height: 100%; width: parent.width * clamp(m.used, 0, 1); background: m.used > 0.9 ? C.warn : C.accent; border-radius: 3px; }
-        }
-    }
-    // Four to a row, so nothing runs off the side.
-    for r in ceil(root.line.acts.length / 4): HorizontalLayout {
-        alignment: start;
-        for a[i] in root.line.acts: Rectangle {
-            // Cells of other rows take no room.
-            visible: floor(i / 4) == r;
-            width: self.visible ? 118px : 0px;
-            height: 28px;
-            Btn {
-                x: 0; width: 112px; height: 28px;
-                text: a.label;
-                primary: a.primary;
-                enabled: !root.busy;
-                clicked => { root.act(a); }
-            }
-        }
-    }
 }
 
 component Toggle inherits HorizontalLayout {
@@ -226,9 +138,10 @@ component Code inherits Rectangle {
     }
 }
 
-// kind: 0 you, 1 Mini, 2 a tool, 3 a problem
+// kind: 0 you, 1 Hermes, 2 a tool, 3 a problem
 component Bubble inherits HorizontalLayout {
     in property <ChatRow> entry;
+    in property <image> logo;
     spacing: 10px;
     alignment: entry.kind == 0 ? end : start;
     if entry.kind == 0: Rectangle {
@@ -241,8 +154,8 @@ component Bubble inherits HorizontalLayout {
     if entry.kind == 1: VerticalLayout {
         alignment: start;
         Rectangle {
-            width: 30px; height: 30px; border-radius: 15px; background: C.tint;
-            Image { width: 26px; height: 26px; source: @image-url("../assets/art/avatar.png"); }
+            width: 30px; height: 30px;
+            Image { width: 30px; height: 30px; source: root.logo; }
         }
     }
     if entry.kind == 1: VerticalLayout {
@@ -280,10 +193,10 @@ component Bubble inherits HorizontalLayout {
 }
 
 export component Main inherits Window {
-    // Art resampled to the exact on-screen pixels (art.rs).
+    // The logo resampled to the exact on-screen pixels (art.rs).
     pure callback fit(image, float, float) -> image;
     title: "MiniAgent";
-    icon: @image-url("../assets/art/avatar.png");
+    icon: @image-url("../assets/icon.png");
     preferred-width: 900px;
     preferred-height: 640px;
     min-width: 760px;
@@ -291,39 +204,19 @@ export component Main inherits Window {
     background: C.bg;
     default-font-family: "JetBrains Mono";
 
+    property <image> logo: root.fit(@image-url("../assets/icon.png"), 44, 44);
+    // 0 is the chat; 1 Hermes, 2 Phone, 3 General are settings.
     in-out property <int> tab: 0;
-    in property <[AgentRow]> agents;
-    // Not installed, so only a button each.
-    in property <[AgentRow]> more;
-    in property <[ModelRow]> models;
-    in property <string> default-name: "none";
-    in property <string> speech: "Hi! Pick an agent and I'll look after it.";
-    in property <int> mood: 0;
-    in property <[string]> linkable;
-    in-out property <int> model-agent: 0;
-    in-out property <string> prompt;
+    in property <string> speech;
     in-out property <string> work-dir;
-    in-out property <string> custom-url;
-    in-out property <bool> unattended;
-    in-out property <bool> claude: true;
-    callback claude-changed();
+    in property <bool> locked;
     in-out property <bool> crash-watch;
     in-out property <bool> audit;
     in property <bool> has-password;
     property <string> purging;
     in-out property <bool> autostart;
     in property <bool> linux;
-    // Omarchy's Agents panel, when this is Omarchy.
-    in property <bool> omarchy;
-    // Usage that belongs to no agent card, and the local models.
-    in property <[OmLine]> om-other;
-    in property <[OmLine]> om-local;
     property <bool> making;
-    in property <string> om-total;
-    in property <bool> om-busy;
-    in property <bool> om-replaced;
-    in property <[string]> providers;
-    callback om(string, string);
     no-frame: root.linux;
     in property <bool> has-crash;
     in property <string> version;
@@ -334,50 +227,28 @@ export component Main inherits Window {
     in property <[PastRow]> past;
     in-out property <string> draft;
     in property <string> current;
-    // At rest she glances about; otherwise her face follows the work.
-    property <int> glance: 0;
-    Timer {
-        interval: 6s;
-        running: root.mood == 0;
-        triggered => { root.glance = Math.mod(root.glance + 1, 6); }
-    }
-    property <image> head: root.mood == 1 ? @image-url("../assets/art/teary-disc.png") : root.mood == 2 ? @image-url("../assets/art/tears-disc.png")
-        : root.mood == 3 ? @image-url("../assets/art/sparkle-disc.png") : root.mood == 4 ? @image-url("../assets/art/happy-disc.png")
-        : root.glance == 1 ? @image-url("../assets/art/open-disc.png") : root.glance == 3 ? @image-url("../assets/art/wink-disc.png")
-        : root.glance == 5 ? @image-url("../assets/art/smirk-disc.png") : @image-url("../assets/art/smile-disc.png");
-    // Every settings page has its own Mini.
-    property <image> outfit: root.tab == 1 ? @image-url("../assets/art/reader.png")
-        : root.tab == 2 ? @image-url("../assets/art/transform.png")
-        : root.tab == 4 ? @image-url("../assets/art/magic.png")
-        : root.gateway-busy ? @image-url("../assets/art/doze-plumber.png") : @image-url("../assets/art/plumber.png");
     in property <string> time;
     in property <string> date;
-    in property <string> activity;
     in property <bool> busy;
     in property <string> asking;
     in property <string> folder;
+    in property <[ChoiceRow]> choices;
+    in property <bool> loading;
+    in property <string> gateway-note;
+    in property <bool> gateway-busy;
+    // The chat whose delete was clicked once.
+    property <string> doomed;
+    property <bool> empty: root.chat.length == 0;
+    changed tab => { if (self.tab == 2) { self.gateway("status"); } }
+
     callback send(string);
     callback stop();
     callback allow(string);
-    callback switch(bool);
-    in property <[ChoiceRow]> choices;
-    in property <bool> stacked;
-    in property <bool> hermes;
-    in property <bool> loading;
     callback new-chat();
     callback history();
     callback resume(string);
-    callback gateway(string);
-    callback phone(string, string, string);
-    in property <[PhoneRow]> phone-rows;
-    in property <string> phone-note;
-    in property <bool> phone-busy;
-    in property <string> gateway-note;
-    in property <bool> gateway-busy;
-    changed tab => { if (self.tab == 6) { self.gateway("status"); self.phone("list", "", ""); } }
     callback remove-chat(string);
-    // The chat whose delete was clicked once.
-    property <string> doomed;
+    callback gateway(string);
     callback browse();
     callback to-terminal();
     callback check-update();
@@ -386,49 +257,21 @@ export component Main inherits Window {
     callback minimize();
     callback maximize();
     callback close-window();
-
-    callback launch(string);
-    callback console();
-    callback ask(string);
-    callback make(string);
-    callback set-default(string);
-    callback install(string);
-    callback run-local(int);
-    callback use-local(int);
-    callback rescan();
-    callback pull(string);
-    callback add-account(string, string);
-    callback use-account(string, string);
-    callback remove-account(string, string);
+    callback lock();
+    callback set-key();
+    callback install();
     callback settings-changed();
-    callback edit-instructions();
     callback view-audit();
     callback setup-audit();
     callback set-password(string);
     callback purge(string);
-    callback sync();
-    callback get(string);
     callback diagnose();
     callback mute();
-    callback refresh();
-    function act(a: OmAct, name: string) {
-        if (a.id == "w-use") { root.use-account(a.agent, a.arg); }
-        else if (a.id == "w-forget") { root.remove-account(a.agent, a.arg); }
-        else { root.om(a.id, name); }
-    }
-
-    // Looking over to ask, jumping while working, laughing when done.
-    property <image> face: root.mood == 1 ? @image-url("../assets/art/peace.png") : root.mood == 3 ? @image-url("../assets/art/jump.png")
-        : root.mood == 4 ? @image-url("../assets/art/laugh.png") : @image-url("../assets/art/stand.png");
-    property <string> agent: root.hermes ? "Hermes" : "Claude";
-    property <bool> empty: root.chat.length == 0;
 
     HorizontalLayout {
-        // Past chats, with Mini underneath
         Rectangle {
             width: 220px;
             background: C.side;
-            Image { x: 0; y: 0; width: parent.width; height: parent.height; source: @image-url("../assets/grain.png"); horizontal-tiling: repeat; vertical-tiling: repeat; }
             TouchArea {
                 y: 0; height: 60px;
                 pointer-event(e) => { if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) { root.drag-window(); } }
@@ -436,32 +279,26 @@ export component Main inherits Window {
             VerticalLayout {
                 padding: 12px;
                 spacing: 10px;
-                Rectangle {
-                    height: 52px;
-                    border-width: 1px;
-                    border-color: C.line;
-                    Ticks { }
-                    Image { x: 9px; y: 10px; width: 32px; height: 32px; source: @image-url("../assets/mark.png"); }
-                    Display { x: 49px; y: 6px; height: 28px; text: "Mini"; font-size: 23px; vertical-alignment: center; }
-                    Text { x: 49px; y: 35px; text: "//AGENT_"; color: C.dim; font-size: 9px; letter-spacing: 2px; }
-                    Rectangle { x: parent.width - 18px; y: 10px; width: 8px; height: 8px; border-radius: 4px; background: C.brand; }
-                }
-                Btn { text: "+  New chat"; primary: true; height: 36px; clicked => { root.new-chat(); root.tab = 5; } }
-                // Start the default agent; anything typed goes with it.
                 HorizontalLayout {
-                    spacing: 5px;
-                    Btn { text: "Launch"; pad: 6px; horizontal-stretch: 1; clicked => { if (root.draft == "") { root.launch(""); } else { root.ask(root.draft); root.draft = ""; } } }
-                    Btn { text: "Console"; pad: 6px; horizontal-stretch: 1; clicked => { root.console(); } }
-                    Btn { text: root.making ? "Make -" : "Make +"; pad: 6px; horizontal-stretch: 1; clicked => { root.making = !root.making; } }
+                    height: 44px;
+                    spacing: 10px;
+                    Image { width: 44px; height: 44px; source: root.logo; }
+                    Display { text: "MiniAgent"; font-size: 20px; vertical-alignment: center; }
                 }
+                Btn { text: "+  New chat"; primary: true; height: 36px; clicked => { root.new-chat(); root.tab = 0; } }
+                Btn { text: root.making ? "Make -" : "Make +"; clicked => { root.making = !root.making; } }
                 if root.making: HorizontalLayout {
                     spacing: 5px;
-                    for k in [{ id: "theme", name: "Theme" }, { id: "app", name: "App" }, { id: "game", name: "Game" }]: Btn {
+                    for k in [
+                        { name: "Theme", ask: "Ask me for a mood, then make a desktop theme for this system. Show it before applying." },
+                        { name: "App", ask: "Ask me what small desktop app I want, then build it in a new folder here." },
+                        { name: "Game", ask: "Ask me what game I want, then make it as a single offline HTML page in a new folder here." },
+                    ]: Btn {
                         text: k.name; pad: 6px; horizontal-stretch: 1;
-                        clicked => { root.making = false; root.make(k.id); }
+                        clicked => { root.making = false; root.new-chat(); root.send(k.ask); }
                     }
                 }
-                Section { number: "01"; title: "RECENT"; }
+                Section { title: "RECENT"; }
                 ScrollView {
                     horizontal-scrollbar-policy: always-off;
                     content-width: self.visible-width;
@@ -469,13 +306,12 @@ export component Main inherits Window {
                         alignment: start;
                         spacing: 2px;
                         if root.past.length == 0: Dim { text: root.loading ? "Looking..." : "No chats here yet."; }
-                        if root.past.length == 0 && !root.loading && root.empty: Rectangle { width: 188px; height: 170px; Image { width: 100%; height: 100%; image-fit: contain; source: root.fit(@image-url("../assets/art/doze-reader.png"), self.width / 1phx, self.height / 1phx); colorize: C.art; } }
                         for p in root.past: Rectangle {
                             height: 30px;
                             border-radius: 3px;
                             background: root.current == p.id ? C.text : over.has-hover ? C.panel : transparent;
                             T { x: 8px; width: parent.width - (root.doomed == p.id ? 70px : 36px); text: (root.current == p.id ? "// " : "") + p.title; font-size: 12px; color: root.current == p.id ? C.ink : C.text; }
-                            over := TouchArea { mouse-cursor: pointer; clicked => { root.doomed = ""; if (!root.busy) { root.resume(p.id); root.tab = 5; } } }
+                            over := TouchArea { mouse-cursor: pointer; clicked => { root.doomed = ""; if (!root.busy) { root.resume(p.id); root.tab = 0; } } }
                             // Deleting takes two clicks.
                             bin := TouchArea {
                                 x: parent.width - self.width;
@@ -494,22 +330,14 @@ export component Main inherits Window {
                         }
                     }
                 }
-                // Mini steps aside for the big one on an empty chat
-                if !root.empty: VerticalLayout {
-                    spacing: 6px;
-                    Text { text: root.speech; wrap: word-wrap; color: C.text; font-size: 11px; horizontal-alignment: center; }
-                    Rectangle { height: 112px; Image { width: 100%; height: 100%; image-fit: contain; source: root.fit(root.head, self.width / 1phx, self.height / 1phx); colorize: C.art; } }
-                }
                 Rectangle {
                     height: 36px;
                     border-radius: 3px;
-                    background: root.tab != 5 ? C.text : gear.has-hover ? C.panel : transparent;
-                    Image { x: 10px; y: 9px; width: 18px; height: 18px; source: @image-url("../assets/icons/gear.svg"); colorize: root.tab != 5 ? C.ink : C.text; }
-                    T { x: 36px; text: "Settings"; color: root.tab != 5 ? C.ink : C.text; }
-                    Jp { x: parent.width - 52px; width: 30px; height: parent.height; horizontal-alignment: right; text: "設定"; color: root.tab != 5 ? C.ink : C.dim.with-alpha(0.7); }
+                    background: root.tab != 0 ? C.text : gear.has-hover ? C.panel : transparent;
+                    Image { x: 10px; y: 9px; width: 18px; height: 18px; source: @image-url("../assets/icons/gear.svg"); colorize: root.tab != 0 ? C.ink : C.text; }
+                    T { x: 36px; width: parent.width - 46px; height: parent.height; text: "Settings"; color: root.tab != 0 ? C.ink : C.text; }
                     gear := TouchArea { mouse-cursor: pointer; clicked => { root.tab = 1; } }
                 }
-                Barcode { width: 140px; }
                 Dim { text: "version " + root.version; font-size: 10px; }
                 Rectangle {
                     property <bool> ready: root.new-version != "";
@@ -538,47 +366,26 @@ export component Main inherits Window {
 
         Rectangle {
             background: C.bg;
-
-            Image { x: 0; y: 0; width: parent.width; height: parent.height; source: @image-url("../assets/grain.png"); horizontal-tiling: repeat; vertical-tiling: repeat; }
-            // The title strip: drag it, or double click to fill the screen.
             TouchArea {
                 y: 0; height: 30px;
                 pointer-event(e) => { if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) { root.drag-window(); } }
             }
             Rectangle {
             y: 30px; height: parent.height - 30px;
-
-            Cross { x: parent.width - 14px; y: parent.height - 12px; }
-            Cross { x: 3px; y: parent.height - 12px; }
-
-            // A faint Mini keeps watch behind the conversation.
-            if !root.empty: Image {
-                x: parent.width - self.width - 8px;
-                y: parent.height - self.height - 70px;
-                width: 200px;
-                height: min(360px, parent.height * 0.6);
-                image-fit: contain;
-                source: root.fit(@image-url("../assets/art/stand.png"), self.width / 1phx, self.height / 1phx);
-                opacity: 0.07;
-            }
-
             VerticalLayout {
                 padding: 14px;
                 padding-top: 4px;
                 spacing: 10px;
-                // Who, where, and the way out to a terminal: three framed boxes in a row.
                 HorizontalLayout {
                     spacing: 8px;
                     height: 34px;
-                    if root.claude: Rectangle {
-                        width: 188px; height: 34px;
-                        border-width: 1px; border-color: C.line; border-radius: 3px;
-                        for name[i] in ["Claude", "Hermes"]: Rectangle {
-                            x: 3px + i * 91px; y: 3px; width: 91px; height: 28px; border-radius: 2px;
-                            background: (i == 1) == root.hermes ? C.text : seg.has-hover ? C.raised : transparent;
-                            T { width: parent.width; height: parent.height; text: ((i == 1) == root.hermes ? "// " : "") + name; horizontal-alignment: center; color: (i == 1) == root.hermes ? C.ink : C.dim; font-weight: 700; font-size: 12px; }
-                            seg := TouchArea { mouse-cursor: pointer; clicked => { root.switch(i == 1); } }
-                        }
+                    Rectangle {
+                        width: 118px; height: 34px;
+                        border-width: 1px; border-color: root.locked ? C.line : C.warn; border-radius: 3px;
+                        background: state.has-hover ? C.raised : transparent;
+                        T { width: parent.width; height: parent.height; horizontal-alignment: center; font-size: 11px; font-weight: 700;
+                            text: root.locked ? (root.linux ? "Sandboxed" : "Locked") : "Not locked"; color: root.locked ? C.text : C.warn; }
+                        state := TouchArea { mouse-cursor: pointer; clicked => { root.tab = 1; } }
                     }
                     Rectangle {
                         horizontal-stretch: 1; height: 34px;
@@ -596,47 +403,37 @@ export component Main inherits Window {
                         IconBtn { icon: @image-url("../assets/icons/terminal.svg"); clicked => { root.to-terminal(); } }
                     }
                 }
-
+                if root.has-crash: Card {
+                    height: 44px;
+                    selected: true;
+                    HorizontalLayout {
+                        padding: 7px; padding-left: 12px;
+                        spacing: 8px;
+                        T { text: "A program crashed."; horizontal-stretch: 1; }
+                        Btn { text: "Diagnose"; primary: true; clicked => { root.diagnose(); } }
+                        Btn { text: "Mute it"; clicked => { root.mute(); } }
+                    }
+                }
                 if root.empty: Rectangle {
                     clip: true;
-                    property <length> column: 252px;
-                    Display { x: 0; y: -34px; text: "MINI"; font-size: 190px; color: C.text.with-alpha(0.07); }
-                    Text { x: parent.width - 330px; y: parent.height - 300px; text: "猫"; font-family: "Noto Serif CJK JP"; font-size: 280px; color: C.text.with-alpha(0.06); }
-                    Image {
-                        x: 215px;
-                        y: 4px;
-                        width: parent.width - 215px;
-                        height: parent.height - 6px;
-                        image-fit: contain;
-                        source: root.fit(root.face, self.width / 1phx, self.height / 1phx);
-                        colorize: C.art;
-                    }
-                    Kana { x: parent.width - 16px; y: 8px; width: 14px; size: 12px; ink: C.art; }
                     VerticalLayout {
-                        x: 4px;
-                        width: parent.column;
+                        x: (parent.width - self.width) / 2;
+                        width: min(440px, parent.width);
                         height: parent.height;
                         alignment: center;
                         spacing: 8px;
-                        HorizontalLayout {
-                            height: 14px;
-                            spacing: 6px;
-                            Jp { text: "守"; }
-                            Text { text: "AGENT DOSSIER"; color: C.dim; font-size: 9px; letter-spacing: 2px; vertical-alignment: center; }
-                            Rectangle { }
-                        }
-                        Display { text: root.time; font-size: 58px; }
+                        Display { text: root.time; font-size: 54px; }
                         Dim { text: root.date; font-weight: 700; }
                         Rectangle { height: 8px; Rectangle { x: 0; y: 6px; width: 48px; height: 2px; background: C.brand; } }
-                        Display { text: "What are we\ndoing today?"; font-size: 30px; }
-                        Text { width: 215px; horizontal-alignment: left; text: root.agent + " works in the folder above. " + root.speech; color: C.dim; font-size: 11px; wrap: word-wrap; }
+                        Display { text: "What are we doing today?"; font-size: 24px; }
+                        Dim { text: root.locked ? "Hermes works in the folder above and asks before it acts." : "Lock Hermes down in Settings before the first message."; wrap: word-wrap; }
                         Rectangle { height: 8px; }
-                        for idea in ["Explain what is in this folder", "Why is my PC slow?", "Tidy my files, ask first"]: Rectangle {
+                        for idea in ["Explain what is in this folder", "Find and fix a bug here", "Tidy these files, ask first"]: Rectangle {
                             height: 36px;
-                            background: idea-touch.has-hover ? C.text : C.bg.with-alpha(0.9);
+                            background: idea-touch.has-hover ? C.text : transparent;
                             Rectangle { y: parent.height - 1px; height: 1px; background: C.line; }
-                            T { x: 8px; width: parent.width - 36px; text: idea; font-size: 12px; color: idea-touch.has-hover ? C.ink : C.text; }
-                            T { x: parent.width - 24px; width: 18px; text: "→"; color: idea-touch.has-hover ? C.ink : C.accent; }
+                            T { x: 8px; width: parent.width - 36px; height: parent.height; text: idea; font-size: 12px; color: idea-touch.has-hover ? C.ink : C.text; }
+                            T { x: parent.width - 24px; width: 18px; height: parent.height; text: "→"; color: idea-touch.has-hover ? C.ink : C.accent; }
                             idea-touch := TouchArea { mouse-cursor: pointer; clicked => { root.send(idea); } }
                         }
                     }
@@ -658,36 +455,37 @@ export component Main inherits Window {
                         spacing: 12px;
                         padding-right: 10px;
                         padding-bottom: 6px;
-                        for row in root.chat: Bubble { entry: row; }
+                        for row in root.chat: Bubble { entry: row; logo: root.logo; }
                         if root.busy && root.asking == "": HorizontalLayout {
                             spacing: 10px;
                             alignment: start;
                             Rectangle {
                                 width: 30px; height: 36px;
-                                Image { y: 3px + 3px * sin(360deg * animation-tick() / 900ms); width: 30px; height: 30px; source: @image-url("../assets/art/avatar.png"); }
+                                Image { y: 3px + 3px * sin(360deg * animation-tick() / 900ms); width: 30px; height: 30px; source: root.logo; }
                             }
-                            Dim { text: root.activity == "" ? "Mini is thinking..." : "Mini is on it..."; color: C.accent; }
+                            Dim { text: "Hermes is working..."; color: C.accent; }
                         }
                     }
                 }
                 if root.asking != "": Card {
                     selected: true;
+                    vertical-stretch: 0;
                     VerticalLayout {
                         padding: 12px;
                         spacing: 10px;
-                        HorizontalLayout {
-                            spacing: 10px;
-                            Image { width: 30px; height: 30px; source: @image-url("../assets/art/avatar.png"); }
-                            Text { text: "Can I do this?\n" + root.asking; color: C.text; font-size: 12px; wrap: word-wrap; horizontal-stretch: 1; }
+                        T { text: "Allow this once?"; font-weight: 700; height: 18px; }
+                        // Long commands scroll, so every character can be read before allowing.
+                        ScrollView {
+                            height: min(150px, detail.preferred-height + 2px);
+                            horizontal-scrollbar-policy: always-off;
+                            content-width: self.visible-width;
+                            content-height: detail.preferred-height;
+                            detail := Text { width: parent.visible-width; text: root.asking; color: C.text; font-size: 12px; wrap: word-wrap; vertical-alignment: top; }
                         }
-                        if !root.stacked: HorizontalLayout {
+                        HorizontalLayout {
                             spacing: 8px;
                             alignment: end;
-                            for c in root.choices: Btn { text: c.name; primary: c.id == "allow" || c.id == "allow_once"; clicked => { root.allow(c.id); } }
-                        }
-                        if root.stacked: VerticalLayout {
-                            spacing: 6px;
-                            for c in root.choices: Btn { text: c.name; clicked => { root.allow(c.id); } }
+                            for c in root.choices: Btn { text: c.name; primary: c.id == "deny"; clicked => { root.allow(c.id); } }
                         }
                     }
                 }
@@ -741,7 +539,7 @@ export component Main inherits Window {
                         background: C.line;
                         border-radius: 1px;
                     }
-                    if root.draft == "": Dim { x: 16px; text: "Message " + root.agent + "..."; font-size: 13px; }
+                    if root.draft == "": Dim { x: 16px; text: "Message Hermes..."; font-size: 13px; }
                     IconBtn {
                         x: parent.width - 43px; y: parent.height - 43px;
                         primary: true;
@@ -756,12 +554,12 @@ export component Main inherits Window {
     }
 
     // Settings open over the chat.
-    if root.tab != 5: FocusScope {
+    if root.tab != 0: FocusScope {
         x: 0; y: 0; width: root.width; height: root.height;
         init => { self.focus(); }
-        key-pressed(e) => { if (e.text == Key.Escape) { root.tab = 5; return accept; } return reject; }
+        key-pressed(e) => { if (e.text == Key.Escape) { root.tab = 0; return accept; } return reject; }
         Rectangle { background: #000000b0; }
-        TouchArea { clicked => { root.tab = 5; } scroll-event(e) => { return accept; } }
+        TouchArea { clicked => { root.tab = 0; } scroll-event(e) => { return accept; } }
         Rectangle {
             width: min(760px, root.width - 40px);
             height: root.height - 52px;
@@ -770,7 +568,6 @@ export component Main inherits Window {
             background: C.bg;
             border-width: 1px; border-color: C.line; border-radius: 3px;
             clip: true;
-            // Clicks and scrolling stay inside.
             TouchArea { scroll-event(e) => { return accept; } }
             Rectangle {
                 x: 1px; y: 1px; width: 160px; height: parent.height - 2px;
@@ -782,7 +579,7 @@ export component Main inherits Window {
                         height: 32px; padding-left: 8px;
                         Display { text: "Settings"; font-size: 20px; vertical-alignment: center; }
                     }
-                    for item in [{ name: "Agents", id: 1 }, { name: "Local models", id: 2 }, { name: "Phone", id: 6 }, { name: "General", id: 4 }]: Rectangle {
+                    for item in [{ name: "Hermes", id: 1 }, { name: "Phone", id: 2 }, { name: "General", id: 3 }]: Rectangle {
                         height: 32px;
                         border-radius: 3px;
                         background: root.tab == item.id ? C.tint : pick.has-hover ? C.panel : transparent;
@@ -790,273 +587,99 @@ export component Main inherits Window {
                         pick := TouchArea { mouse-cursor: pointer; clicked => { root.tab = item.id; } }
                     }
                     Rectangle { vertical-stretch: 1; min-height: 0px; }
-                    Text { text: root.speech; wrap: word-wrap; overflow: elide; max-height: 60px; color: C.text; font-size: 11px; horizontal-alignment: center; }
-                    Rectangle { height: 120px; Image { width: 100%; height: 100%; image-fit: contain; source: root.fit(root.outfit, self.width / 1phx, self.height / 1phx); colorize: C.art; } }
+                    Text { text: root.speech; wrap: word-wrap; color: C.text; font-size: 11px; horizontal-alignment: center; }
                 }
             }
             VerticalLayout {
                 x: 161px; width: parent.width - 162px;
                 padding: 14px;
                 padding-top: 46px;
-                spacing: 12px;
-            if root.tab == 1: VerticalLayout {
-                spacing: 8px;
-                if root.has-crash: Card {
-                    height: 44px;
-                    selected: true;
-                    HorizontalLayout {
-                        padding: 7px;
-                        spacing: 8px;
-                        T { text: "A program crashed."; horizontal-stretch: 1; }
-                        Btn { text: "Diagnose"; primary: true; clicked => { root.diagnose(); } }
-                        Btn { text: "Mute it"; clicked => { root.mute(); } }
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    acc-name := LineEdit { placeholder-text: "Account name (to add or rename)"; }
-                    Btn { text: "Refresh"; enabled: !root.om-busy; clicked => { if (root.omarchy) { root.om("refresh", ""); } else { root.refresh(); } } }
-                }
-                if root.om-total != "": Dim { text: root.om-total; }
                 ScrollView {
                     horizontal-scrollbar-policy: always-off;
                     content-width: self.visible-width;
                     VerticalLayout {
                         alignment: start;
-                        spacing: 8px;
+                        spacing: 10px;
                         padding-right: 8px;
-                        for a in root.agents: Card {
-                            selected: a.is-default;
-                            VerticalLayout {
-                                padding: 10px;
-                                spacing: 8px;
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    T { text: a.name; font-weight: 700; horizontal-stretch: 1; }
-                                    Dim { text: a.is-default ? "default" : a.installed ? "installed" : ""; vertical-alignment: center; }
-                                    if a.add != "": Btn {
-                                        text: a.lines.length == 0 ? "Sign in" : "Add account";
-                                        enabled: !root.om-busy;
-                                        clicked => { if (a.add == "w-add") { root.add-account(a.id, acc-name.text); acc-name.text = ""; } else { root.om(a.add, acc-name.text); } }
-                                    }
-                                    if a.installed && !a.is-default: Btn { text: "Set default"; clicked => { root.set-default(a.id); } }
-                                    if a.installed: Btn { text: "Launch"; primary: true; clicked => { root.launch(a.id); } }
-                                    if !a.installed: Btn { text: a.can-install ? "Install" : "Get"; clicked => { root.install(a.id); } }
-                                }
-                                for l in a.lines: LineView { line: l; busy: root.om-busy; act(x) => { root.act(x, acc-name.text); } }
-                            }
+                        if root.tab == 1: VerticalLayout {
+                            spacing: 10px;
+                            Section { title: "LOCK"; }
+                            Dim { wrap: word-wrap; text: root.locked
+                                ? (root.linux ? "Locked. Hermes sees only its own folder and the work folder, and asks before it acts." : "Locked. Hermes asks before it acts. Windows has no sandbox: an allowed command can reach your files.")
+                                : "Writes rules only an administrator can change: ask before acting, Claude by API key, no borrowed sign-ins."; color: root.locked ? C.dim : C.warn; }
+                            HorizontalLayout { alignment: start; Btn { text: root.locked ? "Apply again" : "Lock down"; primary: !root.locked; clicked => { root.lock(); } } }
+                            Section { title: "CLAUDE"; }
+                            Dim { wrap: word-wrap; text: "Uses an Anthropic API key, billed per use. A Pro or Max sign-in is not for other apps. The key is typed in a terminal; MiniAgent never stores it."; }
+                            HorizontalLayout { alignment: start; Btn { text: "Set API key"; clicked => { root.set-key(); } } }
+                            Section { title: "HERMES"; }
+                            Dim { wrap: word-wrap; text: "Runs the official installer. Run it again to update."; }
+                            HorizontalLayout { alignment: start; Btn { text: "Install or update"; clicked => { root.install(); } } }
                         }
-                        for l in root.om-other: Card {
-                            VerticalLayout {
-                                padding: 10px;
-                                LineView { line: l; busy: root.om-busy; act(x) => { root.act(x, acc-name.text); } }
-                            }
-                        }
-                        if root.more.length > 0: Section { number: "+"; title: "INSTALL ANOTHER AGENT"; }
-                        for r in ceil(root.more.length / 4): HorizontalLayout {
-                            alignment: start;
-                            for a[i] in root.more: Rectangle {
-                                visible: floor(i / 4) == r;
-                                width: self.visible ? 138px : 0px;
-                                height: 30px;
-                                Btn { x: 0; width: 132px; text: a.name; clicked => { root.install(a.id); } }
-                            }
-                        }
-                        if root.omarchy && root.providers.length > 0: Section { number: "+"; title: "ADD A PROVIDER"; }
-                        for r in ceil(root.providers.length / 5): HorizontalLayout {
-                            alignment: start;
-                            for p[i] in root.providers: Rectangle {
-                                visible: floor(i / 5) == r;
-                                width: self.visible ? 108px : 0px;
-                                height: 30px;
-                                Btn { x: 0; width: 102px; text: p; clicked => { root.om("add|" + p, acc-name.text); } }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if root.tab == 2: VerticalLayout {
-                spacing: 10px;
-                Dim { text: "Ollama and LM Studio are found on their own. Run a model with:"; }
-                HorizontalLayout {
-                    spacing: 6px;
-                    for n[i] in root.linkable: Btn { text: n; primary: root.model-agent == i; clicked => { root.model-agent = i; } }
-                    Rectangle { }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    LineEdit { placeholder-text: "Another machine, e.g. http://192.168.1.20:11434"; text <=> root.custom-url; accepted => { root.settings-changed(); root.rescan(); } }
-                    Btn { text: "Scan"; clicked => { root.settings-changed(); root.rescan(); } }
-                }
-                ScrollView {
-                    horizontal-scrollbar-policy: always-off;
-                    content-width: self.visible-width;
-                    VerticalLayout {
-                        alignment: start;
-                        spacing: 8px;
-                        padding-right: 8px;
-                        for l in root.om-local: Card {
-                            VerticalLayout {
-                                padding: 10px;
-                                LineView { line: l; busy: root.om-busy; act(x) => { root.act(x, ""); } }
-                            }
-                        }
-                        if root.models.length == 0 && root.om-local.length == 0: Dim { text: "No running model server found."; }
-                        for m[i] in root.models: Card {
-                            height: 44px;
+                        if root.tab == 2: VerticalLayout {
+                            spacing: 10px;
+                            Section { title: "GATEWAY"; }
+                            Dim { wrap: word-wrap; text: root.linux ? "Answers Telegram and other channels while MiniAgent runs. Set them up in Hermes first." : "Answers Telegram and other channels. Set them up in Hermes first."; }
                             HorizontalLayout {
-                                padding: 7px;
-                                padding-left: 12px;
                                 spacing: 8px;
-                                T { text: m.name; horizontal-stretch: 1; }
-                                Dim { text: m.server; }
-                                Btn { text: "Make default"; clicked => { root.use-local(i); } }
-                                Btn { text: "Run"; primary: true; clicked => { root.run-local(i); } }
+                                alignment: start;
+                                Btn { text: "Start"; primary: true; enabled: !root.gateway-busy; clicked => { root.gateway("start"); } }
+                                Btn { text: "Stop"; enabled: !root.gateway-busy; clicked => { root.gateway("stop"); } }
+                                Btn { text: "Status"; enabled: !root.gateway-busy; clicked => { root.gateway("status"); } }
+                            }
+                            Card {
+                                height: 130px;
+                                Text { x: 12px; y: 10px; width: parent.width - 24px; height: parent.height - 20px;
+                                    text: root.gateway-busy ? "Working..." : root.gateway-note;
+                                    color: C.dim; font-size: 11px; wrap: word-wrap; overflow: elide; vertical-alignment: top; }
+                            }
+                            if !root.linux: HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Btn { text: "Start with Windows"; clicked => { root.gateway("install"); } }
+                                Btn { text: "Remove from startup"; clicked => { root.gateway("uninstall"); } }
                             }
                         }
-                    }
-                }
-                if root.omarchy: HorizontalLayout {
-                    spacing: 8px;
-                    Btn { text: "Set up the best one"; clicked => { root.om("addmodel", ""); } }
-                    machine := LineEdit { placeholder-text: "Machine to pair with"; }
-                    Btn { text: "Pair"; clicked => { root.om("pair", machine.text); } }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    pull-name := LineEdit { placeholder-text: "Ollama model to pull"; }
-                    Btn { text: "Download"; clicked => { root.pull(pull-name.text); } }
-                    Btn { text: "Get Ollama"; clicked => { root.get("ollama"); } }
-                    Btn { text: "LM Studio"; clicked => { root.get("lmstudio"); } }
-                }
-            }
-
-            if root.tab == 6: ScrollView { VerticalLayout {
-                alignment: start;
-                spacing: 12px;
-                padding-right: 8px;
-                Display { text: "Phone"; font-size: 22px; }
-                Dim { text: "Keeps Telegram and other channels answering. Uses memory while it runs."; wrap: word-wrap; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Btn { text: "Start"; primary: true; enabled: !root.gateway-busy; clicked => { root.gateway("start"); } }
-                    Btn { text: "Stop"; enabled: !root.gateway-busy; clicked => { root.gateway("stop"); } }
-                    Btn { text: "Restart"; enabled: !root.gateway-busy; clicked => { root.gateway("restart"); } }
-                    Btn { text: "Status"; enabled: !root.gateway-busy; clicked => { root.gateway("status"); } }
-                    Rectangle { }
-                }
-                Card {
-                    height: 130px;
-                    Text {
-                        x: 12px; y: 10px; width: parent.width - 24px; height: parent.height - 20px;
-                        text: root.gateway-busy ? "Working..." : root.gateway-note;
-                        color: C.dim; font-size: 11px; wrap: word-wrap; overflow: elide; vertical-alignment: top;
-                    }
-                }
-                T { text: "These open a terminal, as they may ask questions."; color: C.dim; font-size: 11px; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Btn { text: root.linux ? "Start with the system" : "Start with Windows"; clicked => { root.gateway("install"); } }
-                    Btn { text: "Remove from startup"; clicked => { root.gateway("uninstall"); } }
-                    Btn { text: "Dashboard"; clicked => { root.gateway("dashboard"); } }
-                    Rectangle { }
-                }
-
-                HorizontalLayout {
-                    spacing: 8px;
-                    Display { text: "Phone commands"; font-size: 18px; horizontal-stretch: 1; }
-                    Btn { text: "Add /shutdown and /cancel"; enabled: !root.phone-busy; clicked => { root.phone("power", "", ""); } }
-                }
-                Dim { text: "Send /name from Telegram and this PC runs the command. Saving restarts the gateway."; wrap: word-wrap; }
-                for c in root.phone-rows: Card {
-                    height: 40px;
-                    HorizontalLayout {
-                        padding-left: 10px; padding-right: 5px; spacing: 10px;
-                        T { text: "/" + c.name; width: 100px; font-weight: 700; }
-                        Dim { text: c.command; horizontal-stretch: 1; min-width: 0px; }
-                        VerticalLayout { alignment: center; Btn { text: "Remove"; enabled: !root.phone-busy; clicked => { root.phone("remove", c.name, ""); } } }
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    cmd-name := LineEdit { placeholder-text: "Name"; width: 110px; }
-                    cmd-run := LineEdit { placeholder-text: "Command to run"; horizontal-stretch: 1; }
-                    Btn { text: "Add"; primary: true; enabled: !root.phone-busy; clicked => { root.phone("add", cmd-name.text, cmd-run.text); } }
-                }
-                Dim { text: root.phone-busy ? "Working..." : root.phone-note; wrap: word-wrap; }
-            } }
-
-            if root.tab == 4: ScrollView { VerticalLayout {
-                alignment: start;
-                spacing: 10px;
-                padding-right: 8px;
-                Section { number: "+"; title: "AGENTS"; }
-                Toggle { text: "Claude Code"; hint: "Off leaves Hermes as the only chat."; checked <=> root.claude; toggled => { root.claude-changed(); } }
-                Toggle { text: "Unattended mode"; hint: "Agents run commands without asking first."; checked <=> root.unattended; toggled => { root.settings-changed(); } }
-                Section { number: "+"; title: "STARTUP AND SAFETY"; }
-                if !root.linux: Toggle { text: "Watch for crashes"; hint: "Offer to hand a crashed program to your agent."; checked <=> root.crash-watch; toggled => { root.settings-changed(); } }
-                Toggle { text: root.linux ? "Start when I sign in" : "Start with Windows"; hint: "Starts hidden."; checked <=> root.autostart; toggled => { root.settings-changed(); } }
-                Section { number: "+"; title: "AUDIT LOG"; }
-                if !root.has-password: HorizontalLayout {
-                    spacing: 8px;
-                    secret := LineEdit { placeholder-text: "New log password (8 or more)"; input-type: password; horizontal-stretch: 1; }
-                    Btn { text: "Set password"; clicked => { root.set-password(secret.text); secret.text = ""; } }
-                }
-                Toggle { text: "Audit log"; hint: "Encrypted record of what agents are told and say."; checked <=> root.audit; toggled => { root.settings-changed(); } }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Btn { text: "View audit log"; clicked => { root.view-audit(); } }
-                    Btn { text: "Set up system logging"; clicked => { root.setup-audit(); } }
-                    Rectangle { }
-                }
-                // Deleting takes two clicks.
-                HorizontalLayout {
-                    spacing: 8px;
-                    for item in [{ id: "old", name: "Delete over 7 days" }, { id: "all", name: "Delete all logs" }, { id: "system", name: "Delete system log" }]: Btn {
-                        text: root.purging == item.id ? "Confirm delete" : item.name;
-                        clicked => {
-                            if (root.purging == item.id) { root.purging = ""; root.purge(item.id); } else { root.purging = item.id; }
+                        if root.tab == 3: VerticalLayout {
+                            spacing: 10px;
+                            Section { title: "STARTUP AND SAFETY"; }
+                            if !root.linux: Toggle { text: "Watch for crashes"; hint: "Offer to hand a crashed program to Hermes."; checked <=> root.crash-watch; toggled => { root.settings-changed(); } }
+                            Toggle { text: root.linux ? "Start when I sign in" : "Start with Windows"; hint: "Starts hidden."; checked <=> root.autostart; toggled => { root.settings-changed(); } }
+                            Section { title: "AUDIT LOG"; }
+                            if !root.has-password: HorizontalLayout {
+                                spacing: 8px;
+                                secret := LineEdit { placeholder-text: "New log password (8 or more)"; input-type: password; horizontal-stretch: 1; }
+                                Btn { text: "Set password"; clicked => { root.set-password(secret.text); secret.text = ""; } }
+                            }
+                            Toggle { text: "Audit log"; hint: "Encrypted record of what Hermes is told and says."; checked <=> root.audit; toggled => { root.settings-changed(); } }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Btn { text: "View audit log"; clicked => { root.view-audit(); } }
+                                Btn { text: "Set up system logging"; clicked => { root.setup-audit(); } }
+                                Rectangle { }
+                            }
+                            // Deleting takes two clicks.
+                            HorizontalLayout {
+                                spacing: 8px;
+                                for item in [{ id: "old", name: "Delete over 7 days" }, { id: "all", name: "Delete all logs" }, { id: "system", name: "Delete system log" }]: Btn {
+                                    text: root.purging == item.id ? "Confirm delete" : item.name;
+                                    clicked => {
+                                        if (root.purging == item.id) { root.purging = ""; root.purge(item.id); } else { root.purging = item.id; }
+                                    }
+                                }
+                                Rectangle { }
+                            }
+                            Section { title: "WORK FOLDER"; }
+                            LineEdit { placeholder-text: root.linux ? "Blank uses ~/Work" : "Blank uses %USERPROFILE%\\Work"; text <=> root.work-dir; edited => { root.settings-changed(); } }
+                            Dim { wrap: word-wrap; text: root.linux ? "Bind keys to: miniagent --launch, miniagent --console" : "Win+Ctrl+Shift+A new chat   Win+Ctrl+X open   Win+Ctrl+` terminal"; }
                         }
                     }
-                    Rectangle { }
                 }
-                Section { number: "+"; title: "FOLDER AND INSTRUCTIONS"; }
-                VerticalLayout {
-                    spacing: 4px;
-                    T { text: "Work folder"; }
-                    LineEdit { placeholder-text: root.linux ? "Blank uses ~/Work" : "Blank uses %USERPROFILE%\\Work"; text <=> root.work-dir; edited => { root.settings-changed(); } }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Btn { text: "Edit shared instructions"; clicked => { root.edit-instructions(); } }
-                    Btn { text: "Sync to agents"; clicked => { root.sync(); } }
-                    Rectangle { }
-                }
-                Section { number: "+"; title: "DESKTOP APPS"; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    if root.claude: Btn { text: "Claude desktop"; clicked => { root.get("claude-app"); } }
-                    Btn { text: "ChatGPT desktop"; clicked => { root.get("chatgpt-app"); } }
-                    Rectangle { }
-                }
-                Dim { text: root.linux ? "Bind keys to: miniagent --launch, miniagent --console" : "Win+Ctrl+Shift+A launch   Win+Ctrl+X open   Win+Ctrl+` console"; wrap: word-wrap; }
-                if root.omarchy: Section { number: "+"; title: "OMARCHY"; }
-                if root.omarchy: HorizontalLayout {
-                    alignment: start;
-                    Btn {
-                        text: root.om-replaced ? "Restore Omarchy's Agents panel" : "Replace Omarchy's Agents panel";
-                        enabled: !root.om-busy;
-                        clicked => { root.om(root.om-replaced ? "restore" : "replace", ""); }
-                    }
-                }
-            } }
             }
             Rectangle {
                 x: parent.width - 40px; y: 8px; width: 32px; height: 32px; border-radius: 3px;
                 background: shut.has-hover ? C.raised : transparent;
                 Image { x: 9px; y: 9px; width: 14px; height: 14px; source: @image-url("../assets/icons/close.svg"); colorize: C.text; }
-                shut := TouchArea { mouse-cursor: pointer; clicked => { root.tab = 5; } }
+                shut := TouchArea { mouse-cursor: pointer; clicked => { root.tab = 0; } }
             }
         }
     }

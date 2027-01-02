@@ -13,26 +13,23 @@ approvals:
   cron_mode: deny
   single_query_mode: deny
   unattended_mode: deny
-  # The strictest matching rule wins. "ask" needs a person every time.
+  # Commands Hermes knows as dangerous still ask. "ask" needs a person every time.
+  # Never run, whoever asks.
+  deny:
+    - "*.anthropic_oauth*"
+    - "*.hermes/auth.json*"
+    - "*.hermes/.env*"
+  # The strictest matching rule wins.
   tools:
-    terminal: ask
-    execute_code: ask
-    process_manage: ask
-    write_file: ask
-    patch: ask
     skill_manage: ask
     delegate_task: ask
     cronjob_manage: ask
     computer_use: ask
-    "browser_*": ask
-    "web_*": ask
-    x_search: ask
     send_message: ask
     "discord*": ask
     "image_*": ask
     "video_*": ask
     "xai_*": ask
-    vision_analyze: ask
     "drive_*": ask
     "manage_*": ask
     "kanban_*": ask

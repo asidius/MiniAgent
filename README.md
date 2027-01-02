@@ -20,14 +20,14 @@ Stopped part way? Press **Continue setup** on the home screen.
 | | Linux | Windows |
 |---|---|---|
 | Hermes sees only `~/.hermes` and the work folder | yes (bubblewrap) | no |
-| Network reaches Claude only (switch in General) | yes | no |
-| Asks before commands, code, file writes, web, messages | yes | yes |
+| Web only while your message is being answered (switch in General) | yes | no |
+| Asks before risky commands, messages, connected apps, scheduled jobs | yes | yes |
 | Rules need an administrator to change | yes (`/etc/hermes`) | yes (`ProgramData\hermes`) |
 
-- Answers are **Allow once** or **Deny**.
+- Ordinary commands, web and file edits in the work folder run without asking. Commands Hermes flags as dangerous still ask. This is pattern matching and can miss some.
 - The rules are in [assets/policy.yaml](assets/policy.yaml). MiniAgent will not start Hermes without them.
 - Use a project folder. Everything in it is readable, `.env` files included (reading those by tool is denied; an allowed command still can).
-- On Linux, **Claude only network** (on by default) gives the sandbox no network except `api.anthropic.com` and the two sign-in renewal hosts. Web tools, package installs and Phone need it off. With it off, or on Windows, an allowed command can send what it can read.
+- On Linux, **Web only while answering** (on by default) lets the sandbox reach the public web only between your message and its answer. Otherwise only Claude is reachable. Your own computer and network never are. While an answer is running, a command can send out what it can read, your Claude sign-in included. The terminal button and Phone need the switch off.
 - Hermes keeps your sign-in or API key in `~/.hermes`, which an allowed command can read. Set a spend limit on a key.
 - `hermes` started outside MiniAgent is not sandboxed.
 

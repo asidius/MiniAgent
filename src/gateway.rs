@@ -46,7 +46,7 @@ pub fn gateway(ui: &Main, s: &mut State, tx: &Tx, verb: &str) {
     }
     let running = s.answering && s.gateway.as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_none());
     let note = match verb {
-        "start" if crate::net::limited() => "Phone channels need the network. Turn off Claude only network in General.".to_string(),
+        "start" if crate::net::limited() => "Phone channels need the network. Turn off Web only while answering in General.".to_string(),
         "start" if running => "Already answering.".to_string(),
         "start" => match sandbox::hermes(&["--version"], &s.cfg.work_dir(), None).and_then(|_| start_gateway(s, true)) {
             Ok(()) => {

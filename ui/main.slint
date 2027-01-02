@@ -436,7 +436,7 @@ export component Main inherits Window {
                             Section { title: "LOCK"; }
                             Dim { wrap: word-wrap; text: root.locked
                                 ? (root.linux ? "Locked. Hermes sees only its own folder and the work folder, and asks before it acts." : "Locked. Hermes asks before it acts. Windows has no sandbox: an allowed command can reach your files.")
-                                : "Writes rules only an administrator can change: ask before acting, Claude only, no borrowed sign-ins."; color: root.locked ? C.dim : C.warn; }
+                                : "Writes rules only an administrator can change: ask before risky actions, Claude only, no borrowed sign-ins."; color: root.locked ? C.dim : C.warn; }
                             HorizontalLayout { alignment: start; Btn { text: root.locked ? "Apply again" : "Lock down"; primary: !root.locked; clicked => { root.lock(); } } }
                             Section { title: "CLAUDE"; }
                             Dim { wrap: word-wrap; text: "Sign in: run hermes model in a terminal and pick Anthropic. Or set an API key, billed per use; it replaces a token saved in Hermes's .env. MiniAgent never stores either."; }
@@ -506,7 +506,7 @@ export component Main inherits Window {
                                     : "Open MiniAgent instead of Omarchy's agent, Agents panel and Omi voice. Reversible, for your user only."; }
                                 HorizontalLayout { alignment: start; Btn { text: root.replaced ? "Restore Omarchy's agent" : "Replace Omarchy's agent"; clicked => { root.replace(); } } }
                             }
-                            if root.linux: Toggle { text: "Claude only network"; hint: "Nothing but Claude. Web tools and Phone need it off."; checked <=> root.limit-net; toggled => { root.settings-changed(); } }
+                            if root.linux: Toggle { text: "Web only while answering"; hint: "Between your messages, only Claude is reachable. Phone needs this off."; checked <=> root.limit-net; toggled => { root.settings-changed(); } }
                             Section { title: "WORK FOLDER"; }
                             LineEdit { placeholder-text: root.linux ? "Blank uses ~/Work" : "Blank uses %USERPROFILE%\\Work"; text <=> root.work-dir; edited => { root.settings-changed(); } }
                             Dim { wrap: word-wrap; text: root.linux ? "Bind keys to: miniagent --launch, miniagent --console" : "Win+Ctrl+Shift+A new chat   Win+Ctrl+X open   Win+Ctrl+` terminal"; }

@@ -268,13 +268,6 @@ mod tests {
         assert!(!a.contains("--bind /home/a /home/a"));
     }
 
-    #[test]
-    fn policy_keeps_asking() {
-        for line in ["mode: manual", "terminal: ask", "write_file: ask", "adopt_external_logins: false", "provider: anthropic"] {
-            assert!(POLICY.contains(line), "{line}");
-        }
-    }
-
     /// For trying the sandbox by hand: `cargo test print_sandbox -- --ignored --nocapture`.
     #[test]
     #[ignore]

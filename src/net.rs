@@ -1,11 +1,27 @@
 //! Linux: the sandboxes share one private network with no way out. It has to be
 //! shared: chats reach the gateway over 127.0.0.1. A relay in it hands HTTPS
-//! requests to this proxy outside, which connects to Claude and nothing else.
+//! requests to this proxy outside, which connects to Claude, and to the public
+//! web only while a message of yours is being answered.
 #[cfg(unix)]
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{net::{IpAddr, Shutdown, TcpStream}, sync::{atomic::{AtomicBool, Ordering}, Mutex}};
 
 static LIMIT: AtomicBool = AtomicBool::new(true);
+
+static ANSWERING: AtomicBool = AtomicBool::new(false);
+/// Web connections open now, to cut when the answer is finished.
+static WEB: Mutex<Vec<TcpStream>> = Mutex::new(Vec::new());
+
+/// Called when a message of yours is sent, and when its answer ends.
+pub fn answering(on: bool) {
+    let mut web = WEB.lock().unwrap_or_else(|e| e.into_inner());
+    ANSWERING.store(on, Ordering::SeqCst);
+    if !on {
+        for c in web.drain(..) {
+            let _ = c.shutdown(Shutdown::Both);
+        }
+    }
+}
 
 pub fn set_limit(on: bool) {
     LIMIT.store(on, Ordering::Relaxed);
@@ -17,13 +33,39 @@ pub fn limited() -> bool {
 
 /// The API, and where a sign-in is renewed.
 #[cfg_attr(windows, allow(dead_code))]
-const ALLOWED: [&str; 3] = ["api.anthropic.com:443", "console.anthropic.com:443", "platform.claude.com:443"];
+const CLAUDE: [&str; 3] = ["api.anthropic.com:443", "console.anthropic.com:443", "platform.claude.com:443"];
 
+/// Where a request wants to go: `host:port`, and the request line to send on
+/// for plain HTTP (none for a tunnel).
 #[cfg_attr(windows, allow(dead_code))]
-fn allowed(request_line: &str) -> Option<&str> {
+fn target(request_line: &str) -> Option<(String, Option<String>)> {
     let mut words = request_line.split_whitespace();
-    let (verb, host) = (words.next()?, words.next()?);
-    (verb == "CONNECT" && ALLOWED.contains(&host)).then_some(host)
+    let (verb, to, version) = (words.next()?, words.next()?, words.next()?);
+    if verb == "CONNECT" {
+        return Some((to.into(), None));
+    }
+    let rest = to.strip_prefix("http://")?;
+    let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let port = host.rsplit_once(':').is_some_and(|(_, p)| p.parse::<u16>().is_ok());
+    let host = if port { host.to_string() } else { format!("{host}:80") };
+    let path = if path.is_empty() { "/" } else { path };
+    Some((host, Some(format!("{verb} {path} {version}\r\n"))))
+}
+
+/// Not this computer, not your own network.
+#[cfg_attr(windows, allow(dead_code))]
+fn public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => {
+            let [x, y, ..] = a.octets();
+            !(a.is_private() || a.is_loopback() || a.is_link_local() || a.is_broadcast() || a.is_multicast() || x == 0 || x >= 240 || (x == 100 && (64..128).contains(&y)))
+        }
+        IpAddr::V6(a) => match a.to_ipv4() {
+            Some(v4) => public(IpAddr::V4(v4)),
+            // Only global unicast.
+            None => a.segments()[0] & 0xe000 == 0x2000,
+        },
+    }
 }
 
 #[cfg(unix)]
@@ -34,7 +76,7 @@ fn socket() -> PathBuf {
 #[cfg(unix)]
 mod unix {
     use super::*;
-    use std::{io::{self, BufRead, BufReader, Read, Write}, net::{Shutdown, TcpListener, TcpStream}, os::unix::{fs::PermissionsExt, net::{UnixListener, UnixStream}}, process::{Child, Command, Stdio}, sync::Mutex, thread};
+    use std::{io::{self, BufRead, BufReader, Read, Write}, net::{TcpListener, ToSocketAddrs}, os::unix::{fs::PermissionsExt, net::{UnixListener, UnixStream}}, process::{Child, Command, Stdio}, thread, time::Duration};
 
     /// Copy both ways until each side is done.
     fn join(a: TcpStream, b: UnixStream) {
@@ -49,22 +91,50 @@ mod unix {
         let _ = up.join();
     }
 
+    /// Connect to the public web, if a message is being answered.
+    fn web(host: &str) -> Option<TcpStream> {
+        if !ANSWERING.load(Ordering::SeqCst) {
+            return None;
+        }
+        // The addresses checked are the ones connected to.
+        let server = host.to_socket_addrs().ok()?.filter(|a| public(a.ip())).find_map(|a| TcpStream::connect_timeout(&a, Duration::from_secs(10)).ok())?;
+        let mut open = WEB.lock().unwrap_or_else(|e| e.into_inner());
+        if !ANSWERING.load(Ordering::SeqCst) {
+            return None;
+        }
+        open.retain(|c| c.peer_addr().is_ok());
+        open.push(server.try_clone().ok()?);
+        Some(server)
+    }
+
     /// One request from inside: refuse it, or connect and pass bytes along.
-    fn proxy(client: UnixStream) -> io::Result<()> {
+    pub(super) fn proxy(client: UnixStream) -> io::Result<()> {
         let mut reader = BufReader::new(client.try_clone()?);
         let mut first = String::new();
-        reader.by_ref().take(4096).read_line(&mut first)?;
+        reader.by_ref().take(8192).read_line(&mut first)?;
+        let mut headers = String::new();
         let mut line = String::new();
-        while reader.by_ref().take(8192).read_line(&mut line)? > 2 {
+        while reader.by_ref().take(16384).read_line(&mut line)? > 2 {
+            let name = line.to_ascii_lowercase();
+            if !name.starts_with("connection:") && !name.starts_with("proxy-") {
+                headers += &line;
+            }
             line.clear();
         }
         let mut client = client;
-        let Some(host) = allowed(&first) else {
+        let server = target(&first).and_then(|(host, plain)| {
+            let server = if plain.is_none() && CLAUDE.contains(&host.as_str()) { TcpStream::connect(&host).ok() } else { web(&host) };
+            server.map(|s| (s, plain))
+        });
+        let Some((server, plain)) = server else {
             return client.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
         };
-        let server = TcpStream::connect(host)?;
-        client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")?;
         let mut up = server.try_clone()?;
+        match plain {
+            // One request each, so a connection cannot be reused for another site.
+            Some(request) => up.write_all(format!("{request}{headers}Connection: close\r\n\r\n").as_bytes())?,
+            None => client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")?,
+        }
         up.write_all(reader.buffer())?;
         join(server, client);
         Ok(())
@@ -169,10 +239,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_claude_gets_through() {
-        assert_eq!(allowed("CONNECT api.anthropic.com:443 HTTP/1.1"), Some("api.anthropic.com:443"));
-        for bad in ["CONNECT example.com:443 HTTP/1.1", "CONNECT api.anthropic.com.evil.test:443 HTTP/1.1", "CONNECT api.anthropic.com:22 HTTP/1.1", "GET http://api.anthropic.com/ HTTP/1.1", ""] {
-            assert_eq!(allowed(bad), None, "{bad}");
+    fn reads_where_a_request_goes() {
+        assert_eq!(target("CONNECT api.anthropic.com:443 HTTP/1.1"), Some(("api.anthropic.com:443".into(), None)));
+        assert_eq!(target("GET http://wttr.in/London?f=3 HTTP/1.1"), Some(("wttr.in:80".into(), Some("GET /London?f=3 HTTP/1.1\r\n".into()))));
+        assert_eq!(target("GET /local HTTP/1.1"), None);
+        assert_eq!(target(""), None);
+    }
+
+    #[test]
+    fn web_never_means_your_own_network() {
+        for bad in ["127.0.0.1", "10.0.0.1", "192.168.1.1", "172.16.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fe80::1", "fd00::1", "::ffff:127.0.0.1"] {
+            assert!(!public(bad.parse().unwrap()), "{bad}");
         }
+        for good in ["1.1.1.1", "93.184.216.34", "2606:4700:4700::1111"] {
+            assert!(public(good.parse().unwrap()), "{good}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_between_messages_and_local_addresses() {
+        use std::{io::{Read, Write}, os::unix::net::UnixStream};
+        let ask = |line: &str| {
+            let (mut inside, outside) = UnixStream::pair().unwrap();
+            let t = std::thread::spawn(move || unix::proxy(outside));
+            write!(inside, "{line}\r\n\r\n").unwrap();
+            let mut answer = String::new();
+            inside.read_to_string(&mut answer).unwrap();
+            let _ = t.join();
+            answer
+        };
+        answering(false);
+        assert!(ask("CONNECT example.com:443 HTTP/1.1").starts_with("HTTP/1.1 403"));
+        answering(true);
+        assert!(ask("CONNECT 127.0.0.1:22 HTTP/1.1").starts_with("HTTP/1.1 403"));
+        assert!(ask("GET http://192.168.0.1/ HTTP/1.1").starts_with("HTTP/1.1 403"));
+        answering(false);
     }
 }

@@ -1,5 +1,5 @@
 //! The open chat: its rows on screen and the Hermes session behind it.
-use crate::{chat, hermes, list, md, sandbox, say, Block, ChatRow, ChoiceRow, Done, Main, PastRow, State, Tx};
+use crate::{chat, hermes, list, md, net, sandbox, say, Block, ChatRow, ChoiceRow, Done, Main, PastRow, State, Tx};
 use slint::{Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 
@@ -34,6 +34,7 @@ impl Talk {
 
     /// Stop the program but keep the conversation on screen.
     pub fn end(&mut self) {
+        net::answering(false);
         self.session = None;
         self.ask = None;
         self.replay = false;
@@ -80,6 +81,7 @@ pub fn connect(s: &mut State, tx: &Tx) -> Result<(), String> {
 }
 
 pub fn idle(ui: &Main) {
+    net::answering(false);
     ui.set_busy(false);
     ui.set_asking("".into());
 }
@@ -96,6 +98,7 @@ pub fn send(ui: &Main, s: &mut State, tx: &Tx, text: &str) {
             return say(ui, "I couldn't start Hermes.");
         }
     }
+    net::answering(true);
     if !s.talk.session.as_mut().is_some_and(|x| x.say(text)) {
         // The draft stays, to be sent again.
         s.talk.end();

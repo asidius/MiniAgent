@@ -5,7 +5,7 @@ pkgdesc="Sandboxed desktop app for Hermes Agent"
 arch=(x86_64)
 url="https://github.com/asidius/MiniAgent"
 license=(custom)
-depends=(fontconfig libxkbcommon wayland openssl bubblewrap polkit zenity libnotify xdg-utils)
+depends=(fontconfig libxkbcommon wayland openssl bubblewrap util-linux polkit zenity libnotify xdg-utils)
 makedepends=(cargo)
 options=(!debug !lto)
 

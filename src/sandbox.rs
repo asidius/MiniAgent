@@ -99,15 +99,28 @@ pub fn bwrap_args(home: &Path, hermes: &Path, work: &Path, extra: Option<&Path>,
     a
 }
 
+/// The whole command line, up to where `hermes` goes.
 fn wrapped(work: &Path, extra: Option<&Path>, tty: bool) -> Result<Vec<String>, String> {
     let home = config::home();
     let work = check_work(work, &home)?;
     let hermes = hermes_home();
     std::fs::create_dir_all(&hermes).map_err(|e| e.to_string())?;
     apart(&work, &hermes)?;
-    let mut a = bwrap_args(&home, &hermes, &work, extra, tty, |n| std::env::var(n).ok());
-    a.extend(net::wrap()?);
-    Ok(a)
+    let args = bwrap_args(&home, &hermes, &work, extra, tty, |n| std::env::var(n).ok());
+    #[cfg(unix)]
+    if net::limited() {
+        let (mut line, proxy) = net::enter()?;
+        line.push("bwrap".into());
+        line.extend(args);
+        for name in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
+            line.extend(["--setenv", name, &proxy].map(String::from));
+        }
+        for name in ["NO_PROXY", "no_proxy"] {
+            line.extend(["--setenv", name, "127.0.0.1,localhost,::1"].map(String::from));
+        }
+        return Ok(line);
+    }
+    Ok(std::iter::once("bwrap".to_string()).chain(args).collect())
 }
 
 /// A hidden Hermes command, held in bounds. It refuses to run without the lock.
@@ -123,8 +136,9 @@ pub fn hermes(args: &[&str], work: &Path, extra: Option<&Path>) -> Result<Comman
         if outside_gateway() {
             return Err("A Hermes gateway is running outside the sandbox. Stop it under Settings, Phone.".into());
         }
-        let mut c = Command::new("bwrap");
-        c.args(wrapped(work, extra, false)?).arg("hermes");
+        let line = wrapped(work, extra, false)?;
+        let mut c = Command::new(&line[0]);
+        c.args(&line[1..]).arg("hermes");
         c
     };
     c.args(args).env("PYTHONIOENCODING", "utf-8").env("NO_COLOR", "1");
@@ -140,7 +154,7 @@ pub fn terminal_script(args: &[String], work: &Path) -> Result<String, String> {
     let mut words: Vec<String> = if cfg!(windows) {
         vec!["&".into(), shell::quote("hermes")]
     } else {
-        std::iter::once("bwrap".to_string()).chain(wrapped(work, None, true)?.iter().map(|a| shell::quote(a))).chain(["hermes".into()]).collect()
+        wrapped(work, None, true)?.iter().map(|a| shell::quote(a)).chain(["hermes".into()]).collect()
     };
     words.extend(args.iter().map(|a| shell::quote(a)));
     let line = words.join(" ");

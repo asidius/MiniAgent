@@ -6,23 +6,52 @@ mod audit;
 mod chat;
 mod config;
 mod crash;
+mod gateway;
 mod hermes;
 mod md;
+mod net;
 mod omarchy;
 mod sandbox;
 mod setup;
 mod shell;
 mod sys;
+mod talk;
 #[cfg(not(windows))]
 mod linux;
 mod update;
 mod vault;
 
 use config::Config;
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use gateway::{gateway, start_gateway, stop_gateway};
+use talk::{connect, idle, heard, past_rows, refresh_past, send, Talk};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::{cell::RefCell, rc::Rc, sync::mpsc, time::Duration};
 
 slint::include_modules!();
+
+thread_local!(static DRAIN: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) });
+
+fn drain() {
+    DRAIN.with(|d| {
+        if let Ok(mut d) = d.try_borrow_mut() {
+            if let Some(f) = d.as_mut() {
+                f();
+            }
+        }
+    });
+}
+
+/// Sends a result to the UI thread and wakes it.
+#[derive(Clone)]
+pub struct Tx(mpsc::Sender<Done>);
+
+impl Tx {
+    fn send(&self, done: Done) -> bool {
+        let sent = self.0.send(done).is_ok();
+        let _ = slint::invoke_from_event_loop(drain);
+        sent
+    }
+}
 
 /// Results from the background threads.
 enum Done {
@@ -50,168 +79,8 @@ struct State {
     /// Whether it also answers Telegram and other channels.
     answering: bool,
     talk: Talk,
-}
-
-#[derive(Default)]
-struct Talk {
-    session: Option<chat::Session>,
-    /// Which session events belong to; older ones are ignored.
-    number: u64,
-    /// The chat's id, to carry it on.
-    id: Option<String>,
-    rows: Rc<VecModel<ChatRow>>,
-    ask: Option<String>,
-    /// Loading a saved chat, which replays it.
-    replay: bool,
-}
-
-impl Talk {
-    fn push(&self, kind: i32, text: impl Into<SharedString>) {
-        self.rows.push(row(kind, text.into()));
-    }
-
-    fn append(&self, more: &str) {
-        let n = self.rows.row_count();
-        match self.rows.row_data(n.wrapping_sub(1)) {
-            Some(mut r) if r.kind == 1 => {
-                r = row(1, format!("{}{more}", r.text).into());
-                self.rows.set_row_data(n - 1, r);
-            }
-            _ => self.push(1, more),
-        }
-    }
-
-    /// Stop the program but keep the conversation on screen.
-    fn end(&mut self) {
-        self.session = None;
-        self.ask = None;
-        self.replay = false;
-        self.number += 1;
-    }
-
-    fn reset(&mut self) {
-        self.end();
-        self.id = None;
-        self.rows.set_vec(vec![]);
-    }
-}
-
-fn row(kind: i32, text: SharedString) -> ChatRow {
-    let blocks = if kind == 1 { md::blocks(&text) } else { vec![] };
-    let blocks = list(blocks.into_iter().map(|b| Block { kind: b.kind, text: b.text.into(), mark: b.mark.into() }).collect());
-    ChatRow { kind, text, blocks }
-}
-
-fn past_rows(rows: Vec<(String, String)>) -> ModelRc<PastRow> {
-    list(rows.into_iter().map(|(id, title)| PastRow { id: id.into(), title: title.into() }).collect())
-}
-
-/// Fill the sidebar with this folder's chats.
-fn refresh_past(ui: &Main, s: &State, tx: &mpsc::Sender<Done>) {
-    if !sandbox::locked() {
-        return ui.set_loading(false);
-    }
-    ui.set_loading(ui.get_past().row_count() == 0);
-    let (tx, n, dir) = (tx.clone(), s.talk.number, s.cfg.work_dir());
-    std::thread::spawn(move || {
-        let _ = tx.send(Done::Past(n, hermes::history(&dir)));
-    });
-}
-
-/// Start Hermes for this chat.
-fn connect(s: &mut State, tx: &mpsc::Sender<Done>) -> Result<(), String> {
-    let (tx, n) = (tx.clone(), s.talk.number);
-    let session = chat::Session::start(&s.cfg.work_dir(), s.talk.id.as_deref(), move |e| {
-        let _ = tx.send(Done::Chat(n, e));
-    })?;
-    s.talk.session = Some(session);
-    Ok(())
-}
-
-fn idle(ui: &Main) {
-    ui.set_busy(false);
-    ui.set_asking("".into());
-}
-
-fn send(ui: &Main, s: &mut State, tx: &mpsc::Sender<Done>, text: &str) {
-    let text = text.trim();
-    if text.is_empty() || ui.get_busy() {
-        return;
-    }
-    ui.set_tab(0);
-    if s.talk.session.is_none() {
-        if let Err(e) = connect(s, tx) {
-            s.talk.push(3, e.as_str());
-            return say(ui, "I couldn't start Hermes.");
-        }
-    }
-    if let Some(x) = &mut s.talk.session {
-        x.say(text);
-    }
-    s.talk.push(0, text);
-    ui.set_draft("".into());
-    ui.set_busy(true);
-    say(ui, "Working...");
-}
-
-fn heard(ui: &Main, t: &mut Talk, e: chat::Ev) {
-    match e {
-        chat::Ev::Hello => {
-            if let Some(x) = &mut t.session {
-                x.hello();
-            }
-        }
-        chat::Ev::Ready(new) => {
-            t.replay = false;
-            if let Some(x) = &mut t.session {
-                t.id = x.ready(new);
-            }
-        }
-        // Only a saved chat being loaded; live messages are already shown.
-        chat::Ev::User(text) => {
-            if t.replay {
-                t.push(0, text);
-            }
-        }
-        chat::Ev::Delta(d) => t.append(&d),
-        chat::Ev::Tool(w) => t.push(2, w),
-        chat::Ev::Ask { id, what, choices } => {
-            t.ask = Some(id);
-            ui.set_choices(list(choices.into_iter().map(|(id, name)| ChoiceRow { id: id.into(), name: name.into() }).collect()));
-            // Show all of what is being approved.
-            ui.set_asking(what.into());
-            say(ui, "Waiting for you.");
-        }
-        chat::Ev::Unsupported(id) => {
-            if let Some(x) = &mut t.session {
-                x.refuse(&id);
-            }
-        }
-        chat::Ev::Done(error) => {
-            idle(ui);
-            // A chat that never opened cannot take messages.
-            if error.is_some() && t.session.as_ref().is_some_and(|x| !x.is_open()) {
-                t.session = None;
-                t.replay = false;
-            }
-            match error {
-                Some(e) => {
-                    t.push(3, e);
-                    say(ui, "That didn't work.");
-                }
-                None => say(ui, "Done."),
-            }
-        }
-        chat::Ev::Closed(why) => {
-            t.session = None;
-            if ui.get_busy() {
-                idle(ui);
-                let why = if why.is_empty() { "Hermes closed unexpectedly.".to_string() } else { why };
-                t.push(3, why);
-                say(ui, "I lost the connection.");
-            }
-        }
-    }
+    /// When a terminal was last opened, so a double click opens one.
+    launched: Option<std::time::Instant>,
 }
 
 fn list<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
@@ -248,76 +117,13 @@ fn terminal(ui: &Main, s: &mut State) {
     report(ui, r.map(|_| "Carrying on in the terminal.".into()));
 }
 
-fn run_script(ui: &Main, s: &State, script: Result<String, String>, ok: &str) {
-    let r = script.and_then(|script| sys::terminal(&script, &s.cfg.work_dir(), false));
-    report(ui, r.map(|_| ok.to_string()));
-}
-
-fn stop_gateway(s: &mut State) {
-    if let Some(mut c) = s.gateway.take() {
-        let _ = c.kill();
-        let _ = c.wait();
-    }
-    s.answering = false;
-}
-
-/// One sandboxed Hermes for every chat, so each does not start its own (Linux).
-fn start_gateway(s: &mut State, answering: bool) -> Result<(), String> {
-    stop_gateway(s);
-    // Its chats reconnect to the new one on the next message.
-    s.talk.end();
-    if cfg!(windows) || !sandbox::locked() {
-        return Ok(());
-    }
-    let mut args = vec!["gateway", "run", "--quiet"];
-    if !answering {
-        args.push("--sessions-only");
-    }
-    let mut c = sandbox::hermes(&args, &s.cfg.work_dir(), None)?;
-    c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    s.gateway = Some(c.spawn().map_err(|e| format!("Could not start Hermes ({e})."))?);
-    s.answering = answering;
-    Ok(())
-}
-
-/// Linux keeps the gateway as a sandboxed child; Windows uses Hermes's own service.
-fn gateway(ui: &Main, s: &mut State, tx: &mpsc::Sender<Done>, verb: &str) {
-    if cfg!(windows) {
-        if verb == "install" || verb == "uninstall" {
-            let r = sandbox::terminal_script(&["gateway".to_string(), verb.to_string()], &s.cfg.work_dir());
-            return run_script(ui, s, r, "Opened a terminal.");
-        }
-        if !ui.get_gateway_busy() {
-            ui.set_gateway_busy(true);
-            let (tx, verb) = (tx.clone(), verb.to_string());
-            std::thread::spawn(move || {
-                let _ = tx.send(Done::Gateway(hermes::gateway(&verb)));
-            });
-        }
+fn run_script(ui: &Main, s: &mut State, script: Result<String, String>, ok: &str) {
+    if s.launched.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
         return;
     }
-    let running = s.answering && s.gateway.as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_none());
-    let note = match verb {
-        "start" if running => "Already answering.".to_string(),
-        "start" => match sandbox::hermes(&["--version"], &s.cfg.work_dir(), None).and_then(|_| start_gateway(s, true)) {
-            Ok(()) => {
-                idle(ui);
-                "Answering from the sandbox until MiniAgent quits.".to_string()
-            }
-            Err(e) => e,
-        },
-        // Also one started outside MiniAgent.
-        "stop" if sandbox::outside_gateway() => hermes::gateway("stop"),
-        "stop" => {
-            let _ = start_gateway(s, false);
-            idle(ui);
-            "Stopped.".to_string()
-        }
-        _ if sandbox::outside_gateway() => "A gateway is running outside the sandbox. Press Stop.".to_string(),
-        _ if running => "Answering from the sandbox.".to_string(),
-        _ => "Stopped.".to_string(),
-    };
-    ui.set_gateway_note(note.into());
+    s.launched = Some(std::time::Instant::now());
+    let r = script.and_then(|script| sys::terminal(&script, &s.cfg.work_dir(), false));
+    report(ui, r.map(|_| ok.to_string()));
 }
 
 fn env_stamp() -> Option<std::time::SystemTime> {
@@ -334,7 +140,11 @@ fn show(ui: &Main) {
 fn main() {
     #[cfg(not(windows))]
     {
-        if std::env::args().any(|a| a == "--self-update") {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if args.first().is_some_and(|a| a == "--relay") {
+            std::process::exit(net::relay(&args[1..]));
+        }
+        if args.iter().any(|a| a == "--self-update") {
             if let Err(e) = update::self_update() {
                 eprintln!("{e}");
                 std::process::exit(1);
@@ -368,6 +178,7 @@ fn main() {
         ui.set_omarchy(omarchy::present());
         ui.set_replaced(omarchy::replaced());
         ui.set_crash_watch(s.cfg.crash_watch);
+        ui.set_limit_net(s.cfg.limit_net);
         ui.set_autostart(sys::autostart());
         ui.set_version(update::VERSION.into());
         ui.set_work_dir(s.cfg.work_dir.clone().into());
@@ -375,9 +186,12 @@ fn main() {
         ui.set_folder(s.cfg.work_dir().to_string_lossy().into_owned().into());
     }
 
+    net::set_limit(state.borrow().cfg.limit_net);
+    net::serve();
     let _ = start_gateway(&mut state.borrow_mut(), false);
 
     let (tx, rx) = mpsc::channel::<Done>();
+    let tx = Tx(tx);
     // Crashes are a Windows event log thing.
     if cfg!(windows) {
         let tx = tx.clone();
@@ -413,6 +227,7 @@ fn main() {
                 #[allow(unused_mut)]
                 let mut $s = state.borrow_mut();
                 $body
+                let _ = slint::invoke_from_event_loop(drain);
             });
         }};
     }
@@ -488,22 +303,22 @@ fn main() {
     }
     on!(on_to_terminal, |ui, s| { terminal(&ui, &mut s); });
     on!(on_replace, |ui, s| {
-        run_script(&ui, &s, omarchy::script(!omarchy::replaced()), "See the terminal.");
+        run_script(&ui, &mut s, omarchy::script(!omarchy::replaced()), "See the terminal.");
     });
     on!(on_setup, |ui, s| {
-        run_script(&ui, &s, setup::script(), "Follow the steps in the terminal.");
+        run_script(&ui, &mut s, setup::script(), "Follow the steps in the terminal.");
     });
     on!(on_uninstall, |ui, s| {
-        run_script(&ui, &s, setup::uninstall_script(), "Confirm in the terminal.");
+        run_script(&ui, &mut s, setup::uninstall_script(), "Confirm in the terminal.");
     });
     on!(on_lock, |ui, s| {
-        run_script(&ui, &s, sandbox::lock_script(), "Enter your password in the terminal.");
+        run_script(&ui, &mut s, sandbox::lock_script(), "Enter your password in the terminal.");
     });
     on!(on_set_key, |ui, s| {
-        run_script(&ui, &s, Ok(sandbox::key_script().into()), "Paste the key in the terminal.");
+        run_script(&ui, &mut s, Ok(sandbox::key_script().into()), "Paste the key in the terminal.");
     });
     on!(on_install, |ui, s| {
-        run_script(&ui, &s, Ok(sandbox::install_script()), "Installing Hermes...");
+        run_script(&ui, &mut s, Ok(sandbox::install_script()), "Installing Hermes...");
     });
     on!(on_settings_changed, |ui, s| {
         if ui.get_audit() && !audit::has_password() {
@@ -513,13 +328,15 @@ fn main() {
         s.cfg.audit = ui.get_audit();
         audit::enable(s.cfg.audit);
         s.cfg.crash_watch = ui.get_crash_watch();
-        let before = s.cfg.work_dir();
+        let before = (s.cfg.work_dir(), s.cfg.limit_net);
+        s.cfg.limit_net = ui.get_limit_net();
+        net::set_limit(s.cfg.limit_net);
         s.cfg.work_dir = ui.get_work_dir().into();
         if ui.get_autostart() != sys::autostart() {
             sys::set_autostart(ui.get_autostart());
         }
         s.cfg.save();
-        if s.cfg.work_dir() != before {
+        if (s.cfg.work_dir(), s.cfg.limit_net) != before {
             s.talk.reset();
             let _ = start_gateway(&mut s, false);
             idle(&ui);
@@ -599,17 +416,18 @@ fn main() {
             });
         });
     }
-    // Deliver background results on the UI thread.
+    // Background results are handled as they arrive; the timer only keeps the clock and checks files.
     let timer = slint::Timer::default();
     {
         // What the sidebar was last filled for.
-        let mut seen = None;
-        let mut checked = std::time::Instant::now();
-        let mut env_changed = env_stamp();
+        let seen = Rc::new(RefCell::new(None));
         let past = tx.clone();
         let (weak, state) = (weak.clone(), state.clone());
-        timer.start(slint::TimerMode::Repeated, Duration::from_millis(60), move || {
-            let Some(ui) = weak.upgrade() else { return };
+        let refilled = seen.clone();
+        {
+            let (weak, state) = (weak.clone(), state.clone());
+            DRAIN.set(Some(Box::new(move || {
+                let Some(ui) = weak.upgrade() else { return };
             while let Ok(done) = rx.try_recv() {
                 match done {
                     Done::Crash(c) => {
@@ -699,6 +517,23 @@ fn main() {
                     }
                 }
             }
+            // A new chat, folder or finished reply changes the list.
+            let s = state.borrow();
+            let key = (s.talk.number, s.cfg.work_dir(), ui.get_busy());
+            let mut seen = refilled.borrow_mut();
+            if seen.as_ref() != Some(&key) {
+                if !key.2 {
+                    refresh_past(&ui, &s, &past);
+                }
+                *seen = Some(key);
+            }
+            ui.set_current(s.talk.id.clone().unwrap_or_default().into());
+            })));
+        }
+        let mut checked = std::time::Instant::now();
+        let mut env_changed = env_stamp();
+        timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
+            let Some(ui) = weak.upgrade() else { return };
             let (time, date) = sys::now();
             if ui.get_time() != time.as_str() {
                 ui.set_time(time.into());
@@ -721,21 +556,13 @@ fn main() {
                     let mut s = state.borrow_mut();
                     let answering = s.answering;
                     let _ = start_gateway(&mut s, answering);
-                    seen = None;
+                    *seen.borrow_mut() = None;
                 }
             }
-            // A new chat, folder or finished reply changes the list.
-            let s = state.borrow();
-            let key = (s.talk.number, s.cfg.work_dir(), ui.get_busy());
-            if seen.as_ref() != Some(&key) {
-                if !key.2 {
-                    refresh_past(&ui, &s, &past);
-                }
-                seen = Some(key);
-            }
-            ui.set_current(s.talk.id.clone().unwrap_or_default().into());
+            drain();
         });
     }
+    drain();
 
     // Closing hides to the tray.
     ui.window().on_close_requested(|| {
@@ -765,7 +592,9 @@ fn main() {
             }
             // Windows keeps the mouse while it moves the window, so the release never
             // arrives and every later click would still belong to the title bar.
+            #[cfg(windows)]
             let weak = ui.as_weak();
+            #[cfg(windows)]
             slint::Timer::single_shot(Duration::ZERO, move || {
                 if let Some(ui) = weak.upgrade() {
                     ui.window().dispatch_event(slint::platform::WindowEvent::PointerReleased {
@@ -801,7 +630,7 @@ fn main() {
         show(&ui);
         // First run: no Hermes yet, so install it without being asked.
         if !setup::installed() {
-            run_script(&ui, &state.borrow(), setup::script(), "Hermes is missing. Installing it in the terminal.");
+            run_script(&ui, &mut state.borrow_mut(), setup::script(), "Hermes is missing. Installing it in the terminal.");
             // The home screen shows what is left to do.
             ui.set_tab(0);
         }

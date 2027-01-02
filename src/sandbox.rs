@@ -3,7 +3,7 @@
 //! Linux: everything Hermes runs is inside bubblewrap and sees only its own folder
 //! and the work folder. Both systems: an approval policy that only an administrator
 //! can change. Hermes's own checks are not a boundary; these are.
-use crate::{config, shell};
+use crate::{config, net, shell};
 use std::{path::{Path, PathBuf}, process::Command};
 
 pub const POLICY: &str = include_str!("../assets/policy.yaml");
@@ -80,6 +80,9 @@ pub fn bwrap_args(home: &Path, hermes: &Path, work: &Path, extra: Option<&Path>,
     for p in [hermes.join("hermes-agent"), home.join(".local/bin"), home.join(".local/lib"), home.join(".local/share/uv")] {
         add(&["--ro-bind-try", &s(&p), &s(&p)]);
     }
+    // Keys in .env are read, not rewritten.
+    let keys = hermes.join(".env");
+    add(&["--ro-bind-try", &s(&keys), &s(&keys)]);
     add(&["--bind", &s(work), &s(work)]);
     if let Some(e) = extra {
         add(&["--bind", &s(e), &s(e)]);
@@ -102,7 +105,9 @@ fn wrapped(work: &Path, extra: Option<&Path>, tty: bool) -> Result<Vec<String>, 
     let hermes = hermes_home();
     std::fs::create_dir_all(&hermes).map_err(|e| e.to_string())?;
     apart(&work, &hermes)?;
-    Ok(bwrap_args(&home, &hermes, &work, extra, tty, |n| std::env::var(n).ok()))
+    let mut a = bwrap_args(&home, &hermes, &work, extra, tty, |n| std::env::var(n).ok());
+    a.extend(net::wrap()?);
+    Ok(a)
 }
 
 /// A hidden Hermes command, held in bounds. It refuses to run without the lock.
@@ -195,7 +200,10 @@ if ($k) {
   New-Item -ItemType Directory -Force $d | Out-Null
   $old = @(Get-Content "$d\.env" -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch '^(ANTHROPIC_API_KEY|ANTHROPIC_TOKEN|CLAUDE_CODE_OAUTH_TOKEN)=' })
   [IO.File]::WriteAllLines("$d\.env", [string[]]($old + "ANTHROPIC_API_KEY=$k"))
-  hermes config set model.default claude-sonnet-5-6
+  if (-not (Select-String -Quiet -Path "$d\config.yaml" -Pattern '^\s+default:' -ErrorAction SilentlyContinue)) {
+    $m = if ($env:MINIAGENT_MODEL) { $env:MINIAGENT_MODEL } else { 'claude-sonnet-5-6' }
+    hermes config set model.default $m
+  }
 }"#
     } else {
         r#"f="${HERMES_HOME:-$HOME/.hermes}/.env"; mkdir -p "$(dirname "$f")"; touch "$f"; chmod 600 "$f"
@@ -203,7 +211,8 @@ printf 'Anthropic API key (console.anthropic.com), hidden: '; read -rs k; echo
 if [ -n "$k" ]; then
   sed -i '/^ANTHROPIC_API_KEY=/d; /^ANTHROPIC_TOKEN=/d; /^CLAUDE_CODE_OAUTH_TOKEN=/d' "$f"
   printf 'ANTHROPIC_API_KEY=%s\n' "$k" >> "$f"; unset k
-  export PATH="$HOME/.local/bin:$PATH"; hermes config set model.default claude-sonnet-5-6
+  export PATH="$HOME/.local/bin:$PATH"
+  grep -qs '^ *default:' "${f%.env}config.yaml" || hermes config set model.default "${MINIAGENT_MODEL:-claude-sonnet-5-6}"
 fi"#
     }
 }

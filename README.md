@@ -20,13 +20,14 @@ Stopped part way? Press **Continue setup** on the home screen.
 | | Linux | Windows |
 |---|---|---|
 | Hermes sees only `~/.hermes` and the work folder | yes (bubblewrap) | no |
+| Network reaches Claude only (switch in General) | yes | no |
 | Asks before commands, code, file writes, web, messages | yes | yes |
 | Rules need an administrator to change | yes (`/etc/hermes`) | yes (`ProgramData\hermes`) |
 
 - Answers are **Allow once** or **Deny**.
 - The rules are in [assets/policy.yaml](assets/policy.yaml). MiniAgent will not start Hermes without them.
 - Use a project folder. Everything in it is readable, `.env` files included (reading those by tool is denied; an allowed command still can).
-- The network stays open. A command you allow can send what it can read.
+- On Linux, **Claude only network** (on by default) gives the sandbox no network except `api.anthropic.com` and the two sign-in renewal hosts. Web tools, package installs and Phone need it off. With it off, or on Windows, an allowed command can send what it can read.
 - Hermes keeps your sign-in or API key in `~/.hermes`, which an allowed command can read. Set a spend limit on a key.
 - `hermes` started outside MiniAgent is not sandboxed.
 
@@ -69,6 +70,17 @@ sudo rm /etc/hermes/config.yaml /etc/hermes/.env
 rm -rf ~/.config/MiniAgent ~/.config/autostart/miniagent.desktop
 sudo pacman -R miniagent
 ```
+
+## Signed updates
+
+Off until a release key exists. Once, from a checkout, with `gh` signed in:
+
+```bash
+bash tools/make-signing-key.sh
+git add assets/update.pub && git commit -m "Sign updates" && git push
+```
+
+Apps from that release on install only updates signed with the key. Back up `miniagent-signing.pem` somewhere offline, then delete it. The copy in GitHub's secrets signs releases, so protect the account with two-factor sign-in: whoever controls it can still publish signed builds.
 
 ## Build
 

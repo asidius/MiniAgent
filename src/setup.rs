@@ -64,7 +64,7 @@ pub fn uninstall_script() -> Result<String, String> {
         let rules = shell::ps_quote(&sandbox::managed_dir().to_string_lossy());
         let admin = shell::encode(&format!("Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path {rules} 'config.yaml'), (Join-Path {rules} '.env')\n[Environment]::SetEnvironmentVariable('HERMES_MANAGED_DIR', $null, 'Machine')"));
         format!(
-            "{fix}\nif ((Read-Host '{ASK}') -ceq 'YES') {{\n  taskkill /IM MiniAgent.exe /F 2>$null\n  if (Get-Command hermes -ErrorAction SilentlyContinue) {{ hermes uninstall --full --yes }}\n  Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile','-EncodedCommand','{admin}'\n  Remove-Item -Recurse -Force -ErrorAction SilentlyContinue \"$env:APPDATA\\MiniAgent\"\n  $u = \"$env:LOCALAPPDATA\\Programs\\MiniAgent\\uninstall.exe\"; if (Test-Path $u) {{ & $u }}\n}}",
+            "{fix}\nif ((Read-Host '{ASK}') -ceq 'YES') {{\n  taskkill /F /FI \"USERNAME eq $env:USERNAME\" /IM MiniAgent.exe 2>$null\n  if (Get-Command hermes -ErrorAction SilentlyContinue) {{ hermes uninstall --full --yes; if ($LASTEXITCODE -ne 0) {{ Write-Warning 'Hermes was not fully removed.' }} }}\n  Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile','-EncodedCommand','{admin}'\n  Remove-Item -Recurse -Force -ErrorAction SilentlyContinue \"$env:APPDATA\\MiniAgent\"\n  $u = \"$env:LOCALAPPDATA\\Programs\\MiniAgent\\uninstall.exe\"; if (Test-Path $u) {{ & $u }}\n}}",
             fix = shell::PATH_FIX,
         )
     } else {
@@ -72,7 +72,7 @@ pub fn uninstall_script() -> Result<String, String> {
         let data = shell::sh_quote(&config::dir().to_string_lossy());
         let autostart = shell::sh_quote(&config::home().join(".config/autostart/miniagent.desktop").to_string_lossy());
         format!(
-            "read -rp '{ASK}: ' a\n[ \"$a\" = YES ] && (\n{restore}  export PATH=\"$HOME/.local/bin:$PATH\"\n  pkill -x miniagent\n  if command -v hermes >/dev/null; then hermes uninstall --full --yes || echo 'Hermes was not fully removed.'; fi\n  sudo rm -f /etc/hermes/config.yaml /etc/hermes/.env || exit\n  sudo rmdir /etc/hermes 2>/dev/null\n  if [ -f /etc/audit/rules.d/50-miniagent.rules ]; then sudo rm /etc/audit/rules.d/50-miniagent.rules && sudo augenrules --load; fi\n  rm -rf {data} {autostart}\n  if pacman -Qq miniagent >/dev/null 2>&1; then sudo pacman -R miniagent; fi\n  echo 'Removed.'\n)"
+            "read -rp '{ASK}: ' a\n[ \"$a\" = YES ] && (\n{restore}  export PATH=\"$HOME/.local/bin:$PATH\"\n  pkill -u \"$(id -u)\" -x miniagent\n  if command -v hermes >/dev/null; then hermes uninstall --full --yes || echo 'Hermes was not fully removed.'; fi\n  sudo rm -f /etc/hermes/config.yaml /etc/hermes/.env || exit\n  sudo rmdir /etc/hermes 2>/dev/null\n  if [ -f /etc/audit/rules.d/50-miniagent.rules ]; then sudo rm /etc/audit/rules.d/50-miniagent.rules && sudo augenrules --load; fi\n  rm -rf {data} {autostart}\n  if pacman -Qq miniagent >/dev/null 2>&1; then sudo pacman -R miniagent; fi\n  echo 'Removed.'\n)"
         )
     })
 }

@@ -10,11 +10,13 @@ pub struct Config {
     /// Keep a record of everything said to and by Hermes.
     pub audit: bool,
     pub muted: Vec<String>,
+    /// Linux: the sandbox reaches Claude and nothing else.
+    pub limit_net: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { work_dir: String::new(), crash_watch: true, audit: false, muted: vec![] }
+        Config { work_dir: String::new(), crash_watch: true, audit: false, muted: vec![], limit_net: true }
     }
 }
 pub fn home() -> PathBuf {

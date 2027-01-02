@@ -27,6 +27,8 @@ pub struct Sealer {
     cipher: Aes256Gcm,
     /// The one-off public key that lets the private key find `cipher` again.
     sender: String,
+    /// Records sealed with this key, so no nonce repeats.
+    count: std::sync::atomic::AtomicU64,
 }
 
 impl Sealer {
@@ -35,11 +37,13 @@ impl Sealer {
         let once = EphemeralSecret::random(&mut OsRng);
         let shared = once.diffie_hellman(&public);
         let cipher = Aes256Gcm::new(&Sha256::digest(shared.raw_secret_bytes()));
-        Some(Sealer { cipher, sender: STANDARD.encode(once.public_key().to_encoded_point(false).as_bytes()) })
+        Some(Sealer { cipher, sender: STANDARD.encode(once.public_key().to_encoded_point(false).as_bytes()), count: Default::default() })
     }
 
     pub fn seal(&self, text: &str) -> Value {
-        let iv = Aes256Gcm::generate_nonce(&mut OsRng);
+        let mut iv = aes_gcm::Nonce::from(<[u8; 12]>::default());
+        iv[..8].copy_from_slice(&self.count.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_be_bytes());
+        aes_gcm::aead::rand_core::RngCore::fill_bytes(&mut OsRng, &mut iv[8..]);
         let data = self.cipher.encrypt(&iv, text.as_bytes()).expect("encrypt");
         json!({"e": self.sender, "n": STANDARD.encode(iv), "c": STANDARD.encode(data)})
     }

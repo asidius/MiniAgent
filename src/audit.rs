@@ -57,7 +57,7 @@ pub fn set_password(password: &str) -> Result<String, String> {
     }
     let _ = fs::remove_file(dir().join("audit.html"));
     save(&dir().join("key.json"), &key.to_string()).map_err(failed)?;
-    *SEALER.lock().unwrap() = Some(sealer);
+    *SEALER.lock().unwrap_or_else(|e| e.into_inner()) = Some(sealer);
     Ok("Password set. It cannot be recovered, so keep it safe.".into())
 }
 
@@ -72,7 +72,7 @@ pub fn purge(days: Option<u64>) -> Result<String, String> {
     doomed.extend([dir().join("audit.html")]);
     if days.is_none() {
         doomed.push(dir().join("key.json"));
-        *SEALER.lock().unwrap() = None;
+        *SEALER.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
     for path in doomed {
         match fs::remove_file(&path) {
@@ -150,7 +150,7 @@ fn row(t: u64, src: &str, kind: &str, text: &str, raw: String) -> Value {
 fn app_records() -> Vec<Value> {
     let mut out = Vec::new();
     for (_, path) in day_files().iter().rev().take(7) {
-        for l in fs::read_to_string(path).unwrap_or_default().lines().rev().take(CAP - out.len()) {
+        for l in fs::read_to_string(path).unwrap_or_default().lines().rev().take(CAP.saturating_sub(out.len())) {
             out.extend(serde_json::from_str::<Value>(l).ok().filter(|v| v["c"].is_string()));
         }
     }
@@ -366,6 +366,7 @@ pub fn set_up_system() -> Result<String, String> {
     // The SID is taken before elevating, in case the administrator is another account.
     let outer = format!(
         "$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+if ($sid -notmatch '^S-1-[0-9-]+$') {{ throw 'Unexpected account id.' }}
 $s = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('{inner}')).Replace('__SID__', $sid)
 $e = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($s))
 Start-Process powershell -Verb RunAs -ArgumentList '-NoExit','-EncodedCommand',$e"

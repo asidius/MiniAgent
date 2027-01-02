@@ -30,6 +30,8 @@ pub fn hide(_c: &mut Command) {
 
 pub struct Session {
     child: Child,
+    #[cfg(windows)]
+    _job: Option<crate::sys::Job>,
     stdin: ChildStdin,
     /// What to open, the open chat, a message waiting for it, the next request id.
     dir: PathBuf,
@@ -66,32 +68,39 @@ impl Session {
             }
             events(Ev::Closed(errors.join().unwrap_or_default()));
         });
-        let mut s = Session { child, stdin, dir: dir.into(), resume: resume.map(str::to_string), open: None, waiting: None, next: 10 };
-        s.send(&hermes::hello());
+        let mut s = Session {
+            #[cfg(windows)]
+            _job: crate::sys::Job::holding(&child),
+            child, stdin, dir: dir.into(), resume: resume.map(str::to_string), open: None, waiting: None, next: 10 };
+        let _ = s.send(&hermes::hello());
         Ok(s)
     }
 
-    pub fn say(&mut self, text: &str) {
+    /// False when Hermes can no longer be written to.
+    pub fn say(&mut self, text: &str) -> bool {
         match self.open.clone() {
             Some(id) => {
                 let v = hermes::prompt(self.next, &id, text);
                 self.next += 1;
-                self.send(&v);
+                self.send(&v)
             }
-            None => self.waiting = Some(text.into()),
+            None => {
+                self.waiting = Some(text.into());
+                true
+            }
         }
     }
 
     pub fn hello(&mut self) {
         let v = hermes::open(&self.dir, self.resume.as_deref());
-        self.send(&v);
+        let _ = self.send(&v);
     }
 
     /// Hermes has the chat open: returns its id and sends anything waiting.
     pub fn ready(&mut self, new: Option<String>) -> Option<String> {
         self.open = new.or_else(|| self.resume.clone());
         if let Some(text) = self.waiting.take() {
-            self.say(&text);
+            let _ = self.say(&text);
         }
         self.open.clone()
     }
@@ -102,23 +111,25 @@ impl Session {
 
     /// Answer a question with one of its choices, or dismiss it.
     pub fn answer(&mut self, id: &str, choice: Option<&str>) {
-        self.send(&hermes::answer(id, choice));
+        let _ = self.send(&hermes::answer(id, choice));
     }
 
     pub fn refuse(&mut self, id: &str) {
-        self.send(&hermes::refuse(id));
+        let _ = self.send(&hermes::refuse(id));
     }
 
     pub fn stop(&mut self) {
         match self.open.clone() {
-            Some(id) => self.send(&hermes::cancel(&id)),
+            Some(id) => {
+                let _ = self.send(&hermes::cancel(&id));
+            }
             None => self.waiting = None,
         }
     }
 
-    pub fn send(&mut self, v: &Value) {
+    pub fn send(&mut self, v: &Value) -> bool {
         crate::audit::note("Hermes", "sent", &v.to_string());
-        let _ = writeln!(self.stdin, "{v}").and_then(|_| self.stdin.flush());
+        writeln!(self.stdin, "{v}").and_then(|_| self.stdin.flush()).is_ok()
     }
 }
 

@@ -22,6 +22,38 @@ fn command(program: &str) -> Command {
     c
 }
 
+/// A Windows job that ends its process when MiniAgent goes, even on a crash.
+#[cfg(windows)]
+pub struct Job(isize);
+
+#[cfg(windows)]
+impl Job {
+    pub fn holding(child: &std::process::Child) -> Option<Job> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::*;
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return None;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let held = Job(job as isize);
+            let size = std::mem::size_of_val(&info) as u32;
+            (SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(), size) != 0
+                && AssignProcessToJobObject(job, child.as_raw_handle() as _) != 0)
+                .then_some(held)
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Job {
+    fn drop(&mut self) {
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0 as _) };
+    }
+}
+
 /// Run a program unseen and return what it printed.
 pub fn quiet(program: &str, args: &[&str]) -> Option<String> {
     let o = command(program).args(args).output().ok()?;
@@ -99,8 +131,12 @@ pub fn terminal_profile() {
 "schemes":[{"name":"Mini Vinyl","background":"#0f0b09","foreground":"#eadfce","cursorColor":"#d9853b","selectionBackground":"#4a3426",
 "black":"#1a1411","red":"#cf6a5f","green":"#a3b56b","yellow":"#d9a441","blue":"#8da0b8","purple":"#b98aa5","cyan":"#8fb3a3","white":"#d8cbb8",
 "brightBlack":"#6b5c50","brightRed":"#e0877d","brightGreen":"#bccd86","brightYellow":"#ecbd63","brightBlue":"#a8bbd3","brightPurple":"#d0a3bd","brightCyan":"#a9cdbd","brightWhite":"#f6efe3"}]}"##;
+    let file = d.join("miniagent.json");
+    if std::fs::read_to_string(&file).is_ok_and(|old| old == json) {
+        return;
+    }
     if std::fs::create_dir_all(&d).is_ok() {
-        let _ = std::fs::write(d.join("miniagent.json"), json);
+        let _ = std::fs::write(file, json);
     }
 }
 
@@ -145,8 +181,9 @@ mod win {
 
     pub fn first_instance() -> bool {
         unsafe {
-            CreateMutexW(null(), 0, wide("Local\\MiniAgent").as_ptr());
-            if GetLastError() != ERROR_ALREADY_EXISTS {
+            let mutex = CreateMutexW(null(), 0, wide("Local\\MiniAgent").as_ptr());
+            // Without a mutex there is no telling, so start.
+            if mutex.is_null() || GetLastError() != ERROR_ALREADY_EXISTS {
                 return true;
             }
             let w = FindWindowW(wide(CLASS).as_ptr(), null());
@@ -311,7 +348,11 @@ mod titlebar {
     static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
     unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-        let old: WNDPROC = std::mem::transmute::<isize, WNDPROC>(OLD.load(Ordering::Relaxed));
+        let previous = OLD.load(Ordering::Relaxed);
+        if previous == 0 {
+            return DefWindowProcW(hwnd, msg, w, l);
+        }
+        let old: WNDPROC = std::mem::transmute::<isize, WNDPROC>(previous);
         if msg == WM_NCCALCSIZE && w != 0 {
             let rect = &mut (*(l as *mut NCCALCSIZE_PARAMS)).rgrc[0];
             let top = rect.top;
@@ -330,7 +371,7 @@ mod titlebar {
         if msg == WM_NCHITTEST && result == HTCLIENT as isize && IsZoomed(hwnd) == 0 {
             let mut r: RECT = std::mem::zeroed();
             GetWindowRect(hwnd, &mut r);
-            let (x, y) = ((l & 0xffff) as i16 as i32, ((l >> 16) & 0xffff) as i16 as i32);
+            let (x, y) = (i32::from(l as i16), i32::from((l >> 16) as i16));
             if y < r.top + 6 {
                 return if x < r.left + 16 { HTTOPLEFT } else if x > r.right - 16 { HTTOPRIGHT } else { HTTOP } as isize;
             }
